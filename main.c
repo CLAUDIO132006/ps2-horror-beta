@@ -6180,9 +6180,9 @@ static CellInfo cell_info(char ch, int layer)
 #define ROOM(h,fr_,fg_,fb_,cr_,cg_,cb_) c.kind=1; c.ceil=h; FLOOR(fr_,fg_,fb_) c.cr=cr_; c.cg=cg_; c.cb=cb_;
     if (layer == 1) {
         switch (ch) {
-        case 's': case 'L': ROOM(6.0f, 74, 78, 70, 58, 64, 58) break;
-        case 'v':           ROOM(6.0f, 28, 62, 56, 58, 64, 58) break;
-        default:            WALL(6.0f, 78, 86, 78) break;
+        case 's': case 'L': ROOM(6.0f, 62, 62, 42, 44, 50, 34) break;     // sucio: verdoso / cafe
+        case 'v':           ROOM(6.0f, 30, 44, 26, 44, 50, 34) break;
+        default:            WALL(6.0f, 66, 74, 46) break;
         }
         return c;
     }
@@ -7238,6 +7238,11 @@ static void draw_layer(int layer)
             int wet = (layer == 1 && ch == 'v');                 // canal de agua: el fondo esta mas abajo
             float bfy = wet ? fy - WATER_DEPTH : fy;
             if (wet) { fl[0] = 34.0f * k; fl[1] = 44.0f * k; fl[2] = 38.0f * k; }
+            if (layer == 1) {                                    // SUCIEDAD: cada celda cambia entre moho verde y lodo cafe
+                unsigned int hh_ = (unsigned int)(cx * 73856093u) ^ (unsigned int)(cz * 19349663u); hh_ ^= hh_ >> 13;
+                float tg_ = (float)(hh_ & 15) * (1.0f / 15.0f);                    // 0 verde .. 1 cafe
+                fl[0] *= 0.80f + 0.55f * tg_; fl[1] *= 1.00f - 0.12f * tg_; fl[2] *= 0.80f - 0.30f * tg_;
+            }
             if (opt_cull && layer == 0 && ci.kind == 0 && !climbing && !see_down) {         // CULLING: suelo (y paredes bajas) oculto detras de una casa alta
                 float CX[4] = { x0, x1, x1, x0 }, CZ[4] = { z0, z0, z1, z1 };
                 float dm = 1.0e9f, wtop = 0.0f;
@@ -7266,7 +7271,7 @@ static void draw_layer(int layer)
                 char nch = (nx < 0 || nz < 0 || nx >= MW || nz >= MH) ? 'F' : m[nz][nx];
                 CellInfo ni = cell_info(nch, layer);
                 if (wet && ni.kind != 2 && nch != 'v') {         // borde del canal hacia el pasillo: pared de piedra hasta el fondo
-                    float sk[3] = { 66.f, 72.f, 66.f };
+                    float sk[3] = { 54.f, 58.f, 36.f };
                     if (d < 2) { sk[0] *= 0.82f; sk[1] *= 0.82f; sk[2] *= 0.82f; }
                     if (d == 0)      wall_face(x0, z0, x1, z0, bfy, WATER_DEPTH, sk, 1, 0);
                     else if (d == 1) wall_face(x0, z1, x1, z1, bfy, WATER_DEPTH, sk, 1, 0);
@@ -7277,6 +7282,11 @@ static void draw_layer(int layer)
                 float sh = ((nx + nz) & 1) ? 0.93f : 1.0f;
                 if (d < 2) sh *= 0.82f;
                 float wc[3] = { ni.wr * sh, ni.wg * sh, ni.wb * sh };
+                if (layer == 1) {                                // paredes con moho (verde) y manchas de oxido / lodo (cafe)
+                    unsigned int hw_ = (unsigned int)(nx * 83492791u) ^ (unsigned int)(nz * 2654435761u) ^ (unsigned int)(d * 40503u); hw_ ^= hw_ >> 15;
+                    float tw_ = (float)(hw_ & 15) * (1.0f / 15.0f);
+                    wc[0] *= 0.78f + 0.60f * tw_; wc[1] *= 1.02f - 0.15f * tw_; wc[2] *= 0.80f - 0.30f * tw_;
+                }
                 if (d == 0)      wall_face(x0, z0, x1, z0, bfy, ni.wallh + (fy - bfy), wc, n, ni.win);
                 else if (d == 1) wall_face(x0, z1, x1, z1, bfy, ni.wallh + (fy - bfy), wc, n, ni.win);
                 else if (d == 2) wall_face(x1, z0, x1, z1, bfy, ni.wallh + (fy - bfy), wc, n, ni.win);
@@ -7310,7 +7320,7 @@ static void draw_sewer_water(float t)
                     float y = SEWER_Y - WATER_SURF + 0.022f * w1 + 0.016f * w2;
                     g[j][i] = mk(x, y, z, white, 0.0f);
                     float sh = 0.82f + 0.30f * w1 * w2 + 0.12f * w2;
-                    g[j][i].r *= 40.0f * sh; g[j][i].g *= 96.0f * sh; g[j][i].b *= 98.0f * sh;
+                    g[j][i].r *= 58.0f * sh; g[j][i].g *= 78.0f * sh; g[j][i].b *= 38.0f * sh;     // agua sucia: verde pantano
                 }
             for (int j = 0; j < n; j++)
                 for (int i = 0; i < n; i++) {
@@ -93730,7 +93740,7 @@ static void draw_doors(void)
         float h = d->layer ? 3.4f : cell_info(map0[d->cz][d->cx], 0).ceil;
         if (h < 2.0f) h = 2.4f;
         float col[3], bright[3];
-        if (d->type == 2) { col[0] = 70.f; col[1] = 78.f; col[2] = 84.f; bright[0] = 150.f; bright[1] = 230.f; bright[2] = 255.f; }
+        if (d->type == 2) { col[0] = 88.f; col[1] = 56.f; col[2] = 40.f; bright[0] = 150.f; bright[1] = 230.f; bright[2] = 255.f; }
         else if (d->type == 0) for (int k = 0; k < 3; k++) { col[k] = key_rgb[d->id][k] * 0.55f; bright[k] = key_rgb[d->id][k]; }
         else { col[0] = 104.f; col[1] = 72.f; col[2] = 44.f; bright[0] = 150.f; bright[1] = 150.f; bright[2] = 158.f; }
         if (d->cx == 14 && d->cz == 19) {                        // puerta de la iglesia: color de llave, a toda la altura del portal
@@ -93742,13 +93752,37 @@ static void draw_doors(void)
         float a = base + door_ang[i];
         box_rot(hx, hz, a, d->hw, 0.0f, d->hw * 0.98f, 0.09f, fy, fy + h, col, 0.10f);
         if (door_open[i]) continue;
-        if (d->type == 2) {                                     // puerta final: tres ranuras (una por llave final) que se encienden
+        if (d->type == 2) {                                     // puerta final: puerta de metal oxidada con TRES CANDADOS (estilo refugio de Left 4 Dead)
             int got = notes_used[0] + notes_used[1] + notes_used[2];
-            for (int k = 0; k < 3; k++) {
-                float on[3] = { 150.f, 230.f, 255.f }, off[3] = { 40.f, 40.f, 44.f };
-                box_rot(hx, hz, a, d->hw + (k - 1) * 0.55f, 0.0f, 0.16f, 0.13f, fy + 1.1f, fy + 1.9f, k < got ? on : off, k < got ? 0.9f : 0.05f);
+            const float W = d->hw;
+            float steel[3] = { 52.f, 50.f, 52.f }, steel2[3] = { 38.f, 36.f, 38.f };
+            float rA[3] = { 150.f, 74.f, 30.f }, rB[3] = { 112.f, 56.f, 28.f }, rC[3] = { 62.f, 40.f, 30.f }, rD[3] = { 126.f, 98.f, 58.f };
+            box_rot(hx, hz, a, W, 0.0f, W * 0.99f, 0.10f, fy, fy + 0.18f, steel, 0.04f);              // marco: zocalo
+            box_rot(hx, hz, a, W, 0.0f, W * 0.99f, 0.10f, fy + h - 0.18f, fy + h, steel, 0.04f);       // marco: travesano
+            box_rot(hx, hz, a, 0.06f, 0.0f, 0.12f, 0.10f, fy, fy + h, steel, 0.04f);                   // marco: lados
+            box_rot(hx, hz, a, 2.0f * W - 0.06f, 0.0f, 0.12f, 0.10f, fy, fy + h, steel, 0.04f);
+            for (int k = 0; k < 3; k++)                                                                 // refuerzos horizontales
+                box_rot(hx, hz, a, W, 0.0f, W * 0.94f, 0.115f, fy + 0.55f + (float)k * 0.95f, fy + 0.72f + (float)k * 0.95f, steel2, 0.03f);
+            for (int k = 0; k < 4; k++) {                                                               // placas oxidadas / manchas
+                float cu = W * (0.30f + 0.45f * (float)k), hh = 0.16f + 0.05f * (float)(k & 1);
+                box_rot(hx, hz, a, cu, 0.0f, 0.34f + 0.1f * (float)k, 0.108f, fy + 0.30f + 0.45f * (float)k, fy + 0.30f + hh + 0.45f * (float)k, (k & 1) ? rA : rB, 0.06f);
             }
-            box_rot(hx, hz, a, d->hw, 0.0f, 0.9f, 0.12f, fy + 2.4f, fy + 2.55f, bright, 0.5f);
+            box_rot(hx, hz, a, W * 0.45f, 0.0f, 0.12f, 0.112f, fy + 1.3f, fy + h - 0.3f, rC, 0.02f);   // chorreras de oxido
+            box_rot(hx, hz, a, W * 1.40f, 0.0f, 0.09f, 0.112f, fy + 0.2f, fy + h - 0.6f, rC, 0.02f);
+            box_rot(hx, hz, a, W * 1.15f, 0.0f, 0.30f, 0.112f, fy + 1.9f, fy + 2.15f, rD, 0.05f);
+            box_rot(hx, hz, a, W, 0.0f, 0.55f, 0.118f, fy + 2.35f, fy + 2.50f, steel2, 0.03f);         // letrero / bisagra superior
+            for (int k = 0; k < 3; k++) {                                                               // los TRES CANDADOS (uno por llave final)
+                float cu = W + ((float)k - 1.0f) * 0.95f;
+                int on = k < got;
+                float body[3] = { on ? 60.f : 108.f, on ? 190.f : 96.f, on ? 120.f : 52.f }, lit[3] = { 150.f, 230.f, 255.f };
+                box_rot(hx, hz, a, cu, 0.0f, 0.22f, 0.13f, fy + 1.05f, fy + 1.12f, steel, 0.04f);       // cerrojo (hasp)
+                box_rot(hx, hz, a, cu, 0.0f, 0.17f, 0.17f, fy + 0.72f, fy + 1.05f, body, on ? 0.60f : 0.05f);   // cuerpo del candado
+                box_rot(hx, hz, a, cu - 0.10f, 0.0f, 0.03f, 0.15f, fy + 1.12f, fy + 1.40f, steel2, 0.04f);     // arco: poste izq
+                box_rot(hx, hz, a, cu + 0.10f, 0.0f, 0.03f, 0.15f, fy + 1.12f, fy + 1.40f, steel2, 0.04f);     // arco: poste der
+                box_rot(hx, hz, a, cu, 0.0f, 0.13f, 0.15f, fy + 1.37f, fy + 1.44f, steel2, 0.04f);             // arco: arriba
+                box_rot(hx, hz, a, cu, 0.0f, 0.04f, 0.185f, fy + 0.84f, fy + 0.94f, on ? lit : rC, on ? 0.9f : 0.0f);   // ojo de la cerradura
+            }
+            box_rot(hx, hz, a, W * 1.88f, 0.0f, 0.10f, 0.15f, fy + 1.00f, fy + 1.30f, steel, 0.04f);   // manija
         } else if (d->type == 0)                                // placa del color de la llave
             box_rot(hx, hz, a, d->hw * 1.7f, 0.0f, 0.22f, 0.12f, fy + 1.0f, fy + 1.6f, bright, 0.45f);
         else {                                                  // candado
@@ -94041,7 +94075,7 @@ static void draw_ham_hand(float t)
     if (up[sl] < 0.02f) return;
     float e = up[sl] * up[sl] * (3.0f - 2.0f * up[sl]);
     rd_sc = 0.90f;
-    rd_th = -0.62f + 0.90f * (1.0f - e) + 1.25f * ham_sw; rd_ya = 0.22f;       // bien parado: la cabeza arriba, el mango en el puño
+    rd_th = -0.50f + 0.90f * (1.0f - e) + 1.25f * ham_sw; rd_ya = -0.06f;       // bien parado: la cabeza arriba, el mango en el puño
     rd_ox = -0.30f + 0.010f * walk_amp * sinf(walk_ph + 0.5f);
     rd_oy = -0.36f - 0.45f * (1.0f - e) + 0.008f * walk_amp * sinf(2.0f * walk_ph + 0.4f) - 0.015f * step_imp + sinf(t * 1.3f) * 0.002f;
     rd_oz = 0.48f;
