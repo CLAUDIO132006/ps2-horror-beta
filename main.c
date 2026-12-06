@@ -5317,7 +5317,7 @@ static int   walk_step;                     // numero de paso (para sincronizar 
 static float mon_thud;                      // sacudida de camara por las pisadas del monstruo
 static float cam_rc = 1.0f, cam_rs = 0.0f;  // balanceo (roll) de la camara: cos / sin
 static int   crouched, blend_flip;
-static int   opt_cull, optz_sel;                           // OPTIMIZACION > CULLING (caras traseras / fuera de camara / ocultos tras paredes)
+static int   opt_cull = 1, optz_sel;                           // OPTIMIZACION > CULLING (caras traseras / fuera de camara / ocultos tras paredes)
 static int   opt_fastm, opt_early;                         // OPTIMIZACION: matematica rapida / descarte temprano de triangulos
 static int   opt_png;                                      // OPTIMIZACION: arboles PNG (laminas planas que miran a la camara)
 #define OPTZ_N 14                                          // cantidad de optimizaciones en el menu
@@ -5327,7 +5327,7 @@ static int   opt_novl;                           // OPTIMIZACION: sin luz por ve
 static int   opt_bake, opt_vlit;                // OPTIMIZACION: luz precocinada de lamparas / luz por vertice rapida / particion espacial
 static int   opt_prof, prof_cat, prof_tri[6], prof_mk[6];  // OPTIMIZACION > VER CARGA: triangulos y vertices por parte de la escena
 static int   opt_colg;                                     // OPTIMIZACION: colisiones rapidas (rejilla)
-static int   opt_cullc;                                    // OPTIMIZACION > CULLING PERSONAJES
+static int   opt_cullc = 1;                                    // OPTIMIZACION > CULLING PERSONAJES
 static int   opt_on;                                       // OPCIONES > OPTIMIZACION: arboles mas ligeros (solo dibujo)
 static int   cable_sel;                    // menu 2 JUGADORES POR CABLE
 
@@ -6673,7 +6673,8 @@ typedef struct { int kx, ky, kz; unsigned int sig; float r, g, b; } LmEnt;
 #define LM_N 4096
 static LmEnt lm_tab[LM_N];                                  // luz de lamparas precalculada por punto (se invalida si cambia el grupo de lamparas cercanas)
 static unsigned int lm_sig = 1;
-static V mk(float wx, float wy, float wz, const float *c, float emit)
+static float fog_s = 1e9f, fog_inv = 0.0f;                  // NIEBLA: empieza al ~70% del limite de dibujo, tapa la carga del mapa
+static V mk_(float wx, float wy, float wz, const float *c, float emit)
 {
     if (opt_prof) prof_mk[prof_cat]++;
     V v;
@@ -6770,6 +6771,16 @@ static V mk(float wx, float wy, float wz, const float *c, float emit)
     if (lg > 1.0f) lg = 1.0f;
     if (lb > 1.0f) lb = 1.0f;
     v.r = c[0] * lr; v.g = c[1] * lg; v.b = c[2] * lb;
+    return v;
+}
+static inline V mk(float wx, float wy, float wz, const float *c, float emit)
+{
+    V v = mk_(wx, wy, wz, c, emit);
+    if (state != 1 && v.z > fog_s) {                       // niebla barata: una mezcla lineal por vertice
+        float f = (v.z - fog_s) * fog_inv; if (f > 1.0f) f = 1.0f;
+        float sr = spec_day ? 140.0f : 4.0f, sg = spec_day ? 192.0f : 6.0f, sb = spec_day ? 236.0f : 18.0f;
+        v.r += (sr - v.r) * f; v.g += (sg - v.g) * f; v.b += (sb - v.b) * f;
+    }
     return v;
 }
 
@@ -9686,10 +9697,10 @@ static void draw_detector(float t)
     {   // mano izquierda (la de bloques de siempre) detras del aparato
         float sk[3] = { hand_col[4][0], hand_col[4][1], hand_col[4][2] }, sk2[3] = { hand_col[2][0], hand_col[2][1], hand_col[2][2] };
         rd_box(0.0f, -hy * 0.80f, hz + 0.020f, hx * 1.05f, hy * 0.50f, 0.026f, sk, sk2);          // palma (detras)
-        rd_box(-hx - 0.007f, -hy * 0.35f, 0.0f, 0.009f, 0.010f, hz + 0.006f, sk, sk2);             // dedos que rodean el aparato
-        rd_box(-hx - 0.007f, -hy * 0.62f, 0.0f, 0.009f, 0.010f, hz + 0.006f, sk, sk2);
-        rd_box(-hx - 0.007f, -hy * 0.89f, 0.0f, 0.009f, 0.010f, hz + 0.006f, sk, sk2);
-        rd_box(hx + 0.010f, -hy * 0.20f, -hz * 0.4f, 0.011f, 0.020f, hz * 1.2f, sk, sk2);          // pulgar al otro lado
+        rd_box(hx + 0.007f, -hy * 0.35f, 0.0f, 0.009f, 0.010f, hz + 0.006f, sk, sk2);              // dedos que rodean el aparato (mano izquierda: a la derecha del aparato)
+        rd_box(hx + 0.007f, -hy * 0.62f, 0.0f, 0.009f, 0.010f, hz + 0.006f, sk, sk2);
+        rd_box(hx + 0.007f, -hy * 0.89f, 0.0f, 0.009f, 0.010f, hz + 0.006f, sk, sk2);
+        rd_box(-hx - 0.010f, -hy * 0.20f, -hz * 0.4f, 0.011f, 0.020f, hz * 1.2f, sk, sk2);         // pulgar al lado izquierdo
     }
     rd_box(0.0f, 0.0f, 0.0f, hx, hy, hz, body, side);                                   // cuerpo
     rd_box(-hx * 0.62f, hy + 0.045f * S, 0.0f, 0.005f * S, 0.045f * S, 0.005f * S, frame, side);   // antena
@@ -27329,6 +27340,7 @@ static void lights_prepare(void)
     }
     draw_lim = gfx_maxd[gfx] * rd_k;
     { float lim = (18.0f * gfx_reach[gfx] + 1.0f) * rd_k; if (lim < draw_lim) draw_lim = lim; }   // a mas del 80% del alcance de la luz todo esta negro
+    fog_s = draw_lim * 0.68f; fog_inv = 1.0f / (draw_lim * 0.30f + 0.001f);      // niebla: llena justo antes del limite
 }
 
 // ---------------- Luz de la linterna del otro jugador ----------------
@@ -94029,9 +94041,9 @@ static void draw_ham_hand(float t)
     if (up[sl] < 0.02f) return;
     float e = up[sl] * up[sl] * (3.0f - 2.0f * up[sl]);
     rd_sc = 0.90f;
-    rd_th = -0.50f + 0.90f * (1.0f - e) + 1.25f * ham_sw; rd_ya = -0.10f;       // bien parado: la cabeza arriba, el mango en el puño
-    rd_ox = -0.05f + 0.010f * walk_amp * sinf(walk_ph + 0.5f);
-    rd_oy = -0.30f - 0.45f * (1.0f - e) + 0.008f * walk_amp * sinf(2.0f * walk_ph + 0.4f) - 0.015f * step_imp + sinf(t * 1.3f) * 0.002f;
+    rd_th = -0.62f + 0.90f * (1.0f - e) + 1.25f * ham_sw; rd_ya = 0.22f;       // bien parado: la cabeza arriba, el mango en el puño
+    rd_ox = -0.30f + 0.010f * walk_amp * sinf(walk_ph + 0.5f);
+    rd_oy = -0.36f - 0.45f * (1.0f - e) + 0.008f * walk_amp * sinf(2.0f * walk_ph + 0.4f) - 0.015f * step_imp + sinf(t * 1.3f) * 0.002f;
     rd_oz = 0.48f;
     vm_mode = 1;
     {
