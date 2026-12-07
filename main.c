@@ -4199,9 +4199,9 @@ static const char *map0[MH] = {"FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
 "FF....pggggggS;;Sggggpp.........................pp............................................FF",
 "FF....pggggggS;;Sggggpp................................................pppppppppppp...........FF",
 "FF....pggggggSS;Sggggpp.................ppppppppp......................pppppppppppp...........FF",
-"FF....pgggggggpppggggpp.................ppppppppp......................pppppppppppp...........FF",
 "FF....pgggggggpppggggppppppp............ppppppppp......................pppppppppppp...........FF",
-"FF....pgggggggpppggggppppppp............ppp,,,pppppp...................pppppZZZpppp...........FF",
+"FF....pgggggggpppggggppppppp............ppppppppp......................pppppppppppp...........FF",
+"FF....pgggggggpppggggpp...pp............ppp,,,pppppp...................pppppZZZpppp...........FF",
 "FF....pggggggggggggggpp...pp............ppp,,,pppppp...................pppppZZZpppp...........FF",
 "FF....pggggggggggggggpp...pp............ppp,,,pppppp...................pppppZZZpppp...........FF",
 "FF....pggggggggggggggpp...pp..ppppppppp.ppppppppAppp...................pppppZZZpppp...........FF",
@@ -6781,6 +6781,7 @@ typedef struct { int kx, ky, kz; unsigned int sig; float r, g, b; } LmEnt;
 static LmEnt lm_tab[LM_N];                                  // luz de lamparas precalculada por punto (se invalida si cambia el grupo de lamparas cercanas)
 static unsigned int lm_sig = 1;
 #define NFL 6
+static float fire_vis;   // 0..1: hay una fogata/poste a la vista a menos de ~50 m (con la linterna apagada su luz se ve de lejos)
 static int fire_n; static float fire_l[NFL][8];               // luces puntuales cercanas (fogatas, postes, faroles): x, y, z, intensidad, r, g, b, alcance (se arma cada cuadro)
 static float fl_d2[NFL];
 static void fl_push(float x, float y, float z, float ii, float r, float g, float b, float R, float d2)
@@ -6822,7 +6823,7 @@ static V mk_(float wx, float wy, float wz, const float *c, float emit)
         float zd = v.z < 0.0f ? -v.z : v.z; zd += 0.35f * (vx < 0.0f ? -vx : vx);       // distancia barata (sin raiz): la luz cae con la distancia como la normal, el mapa se ve oscuro
         float at_ = 1.0f - zd / (flash_on ? amb_r : amb_r * 0.28f);
         if (at_ < 0.0f) at_ = 0.0f;
-        float L = 0.015f + at_ * at_ * (flash_on ? 1.0f : 0.7f) + emit;
+        float L = 0.015f + at_ * at_ * (flash_on ? 1.0f : 0.7f * (1.0f - 0.8f * fire_vis)) + emit;
         if (lamp_n && wy < SEWER_Y + 6.0f) L += 0.12f;
         float fr_r = 0.0f, fr_g = 0.0f, fr_b = 0.0f;
         for (int k = 0; k < fire_n; k++) {                         // luces puntuales (fogatas, postes de luz)
@@ -6849,7 +6850,7 @@ static V mk_(float wx, float wy, float wz, const float *c, float emit)
     } else {
         if (opt_vlit && d2_ >= amb_r * amb_r * 0.0784f) d = amb_r; else if (opt_vlit) d = sqrtf(d2_);
         float att = 1.0f - d / (amb_r * 0.28f);
-        if (att > 0.0f) A = att * att * ((bm_other.on && bm_other.near) ? 0.03f : 0.7f);   // apagada: si el otro tiene luz no se tapa la pantalla, asi que aqui va casi a oscuras
+        if (att > 0.0f) A = att * att * ((bm_other.on && bm_other.near) ? 0.03f : 0.7f) * (1.0f - 0.8f * fire_vis);   // apagada: si el otro tiene luz no se tapa la pantalla, asi que aqui va casi a oscuras
     }
     float lt = 0.0f;                          // luz del cono del otro jugador
     if (bm_other.on) {
@@ -9967,6 +9968,7 @@ static void draw_spot_overlay(void)
     float soft_r  = flash_on ? 0.19f : 0.08f;     // ancho del borde suave
     float dark    = flash_on ? 0.93f : 0.96f;     // oscuridad fuera del haz
     { float lk = lamp_at_me * 2.5f; if (lk > 1.0f) lk = 1.0f; dark *= 1.0f - 0.95f * lk; }              // cerca de una lampara de la alcantarilla la oscuridad de pantalla se aclara (la luz va por vertices)
+    if (!flash_on && fire_vis > 0.0f) { dark = 0.96f * (1.0f - 0.95f * fmaxf(fminf(lamp_at_me * 2.5f, 1.0f), fire_vis)); }   // linterna apagada: si hay una luz a la vista (hasta ~50 m) su zona se ve de lejos
     if (!flash_on) {                                  // linterna apagada: oscuridad pareja (si el otro tiene luz no se tapa: su luz va por vertices)
         if (bm_other.on && bm_other.near) return;       // la luz del companero cercano si se ve; si esta lejos, a oscuras
         gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777000, GS_SETREG_RGBAQ(4, 6, 14, ba((int)(dark * 128.0f)), 0x00));
@@ -27572,13 +27574,15 @@ static void lights_prepare(void)
             if (bc->layer != 0 || !bc->los || bc->ac < 90 || bc->y < 1.5f || (bc->x > 193.0f && bc->x < 195.0f)) continue;
             float ex = bc->x - px, ez = bc->z - pz, d2 = ex * ex + ez * ez;
             if (d2 > 50.0f * 50.0f) continue;
-            fl_push(bc->x, bc->y, bc->z, 1.5f * (0.94f + 0.06f * sinf((float)ff_ * 0.3f + bc->x)), (float)bc->r / 255.0f, (float)bc->g / 255.0f, (float)bc->b / 255.0f, 13.0f, d2);
+            fl_push(bc->x, bc->y, bc->z, (1.5f + (bc->y > 3.0f ? 0.1f * (bc->y - 1.6f) : 0.0f)) * (0.94f + 0.06f * sinf((float)ff_ * 0.3f + bc->x)), (float)bc->r / 255.0f, (float)bc->g / 255.0f, (float)bc->b / 255.0f, 13.0f + (bc->y > 3.0f ? (bc->y - 1.6f) * 1.2f : 0.0f), d2);
         }
     }
+    fire_vis = 0.0f;
     for (int k = 0; k < fire_n; k++) {                        // cerca de una fogata/poste la oscuridad de pantalla se aclara (si no, tapaba su luz con la linterna apagada)
         float ex = fire_l[k][0] - px, ey = fire_l[k][1] - cam_y, ez = fire_l[k][2] - pz;
         float dd = sqrtf(ex * ex + ey * ey + ez * ez), fa = (1.0f - dd / fire_l[k][7]) * fire_l[k][3];
         if (fa > 0.0f) { fa *= 0.6f; if (fa > lamp_at_me) lamp_at_me = fa > 0.4f ? 0.4f : fa; }
+        { float vs = (50.0f - dd) / 15.0f; if (vs > 1.0f) vs = 1.0f; if (vs > fire_vis) fire_vis = vs; }
     }
     fog_s = draw_lim * 0.68f; fog_inv = 1.0f / (draw_lim * 0.30f + 0.001f);      // niebla: llena justo antes del limite
 }
