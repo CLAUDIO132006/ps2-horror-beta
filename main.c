@@ -9304,6 +9304,7 @@ static void draw_dw(float t)
         if (!dw_ok[n]) continue;
         const float *q = dw_inst[n]; int ty = (int)q[0];
         if ((int)q[5] != cur_layer && !climbing) continue;
+        if (ty == 1 && hide_id >= HID_TENT && (int)q[5] == 1) continue;       // escondido dentro: la lona la dibuja el HUD y se ve el exterior por la abertura
         const float yb = (int)q[5] ? SEWER_Y : 0.0f;
         float lim = fminf(lim0, dw_dist[ty]);
         float rad = (ty == 1 ? 2.4f : 1.4f) * q[4];
@@ -10287,7 +10288,7 @@ static void fog_tick(float dt)                       // 20 Hz: envejece el rastr
     float ex = px - fog_lx, ez = pz - fog_lz;
     if ((ex * ex + ez * ez > 0.45f * 0.45f || fog_tn == 0) && !(cur_layer != 0 || climbing)) {
         int k = fog_th; fog_th = (fog_th + 1) % FG_TM; if (fog_tn < FG_TM) fog_tn++;
-        fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 0.8f + 0.18f * sp; fog_tT[k] = 6.0f + 0.5f * sp; fog_ts[k] = 1.0f;
+        fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 0.8f + 0.18f * sp; fog_tT[k] = 2.4f + 0.3f * sp; fog_ts[k] = 1.0f;
         fog_lx = px; fog_lz = pz;
     }
 }
@@ -10360,7 +10361,7 @@ static void draw_fog(float t)
             float a = 100.0f * d * (1.0f - hf) * ed * hole * (spec_day ? 0.85f : 1.0f);
             if (a > 88.0f) a = 88.0f;                                                      // nunca opaca del todo: se siguen viendo los objetos del suelo
             if (a < 1.5f) continue;
-            float wy = fy + 0.30f + 0.50f * d * (1.0f - hf);                                 // donde es densa sube un poco: no es un plano liso
+            float wy = fy + 0.07f + 0.20f * d * (1.0f - hf);                                 // donde es densa sube un poco: no es un plano liso
             float cy0 = wy - cam_y, cz0 = ddx * fx + ddz * fz, cxv = ddx * rx + ddz * rz;
             float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
             if (czv < 0.35f) continue;
@@ -28849,7 +28850,7 @@ static void reset_game(void)
 static int audio_state;      // 0 no incluido en esta version, 1 fallo al iniciar, 2 activo
 static int audio_err;        // por que no arranco: 1 modulo audsrv no responde, 2 audsrv_init fallo, 3 formato rechazado, 4 sin memoria del IOP
 #define WS_N 12
-enum { SFX_DIRT, SFX_HARD, SFX_WATER, SFX_CLICK, SFX_SCREAM, SFX_DOOR, SFX_KEY, SFX_ROAR, SFX_MSTEP, SFX_UV, SFX_BLIND, SFX_BEEP, SFX_POP, SFX_WIND, SFX_FON, SFX_FOFF, SFX_LOCK, SFX_KEYDROP, SFX_BDDROP, SFX_PDOWN, SFX_ZIPPO, SFX_CAVAR, SFX_PALADROP, SFX_ROCKHIT, SFX_ROCKBRK, SFX_WS0, SFX_N = SFX_WS0 + WS_N };
+enum { SFX_DIRT, SFX_HARD, SFX_WATER, SFX_CLICK, SFX_SCREAM, SFX_DOOR, SFX_KEY, SFX_ROAR, SFX_MSTEP, SFX_UV, SFX_BLIND, SFX_BEEP, SFX_POP, SFX_WIND, SFX_FON, SFX_FOFF, SFX_LOCK, SFX_KEYDROP, SFX_BDDROP, SFX_PDOWN, SFX_ZIPPO, SFX_CAVAR, SFX_PALADROP, SFX_ROCKHIT, SFX_ROCKBRK, SFX_ZIP, SFX_WS0, SFX_N = SFX_WS0 + WS_N };
 #ifdef USE_AUDIO
 #define SR 22050
 #define N_DIRT   3600
@@ -35207,6 +35208,8 @@ static short b_blind[] = {
 #define N_POP     3300
 #define N_WIND   66150
 static short b_dirt[N_DIRT], b_hard[N_HARD], b_water[N_WATER], b_click[N_CLICK];
+#define N_ZIP 13230                                      // cierre de la carpa (0.6 s)
+static short b_zip[N_ZIP];
 static short b_door[N_DOOR], b_key[N_KEY], b_mstep[N_MSTEP], b_uv[N_UV], b_beep[N_BEEP], b_pop[N_POP], b_wind[N_WIND];
 static short b_fon[] = {
 6833,-9290,-27567,-8312,13886,2336,-3833,13752,10345,-5008,-12830,-5284,1242,3614,6653,6890,4465,-2612,-4909,-4246,1178,5990,4475,208,
@@ -94263,6 +94266,20 @@ static void synth_all(void)
             float t = i / (float)SR;
             b_pop[i] = fsat(sinf(TP * (350.0f + 1800.0f * t) * t) * expf(-t * 28.0f) * 11000.0f);
         }
+        {   float zph = 0.0f, zlp = 0.0f; int zk = 0; float zage = 1.0f;          // CIERRE (zipper): una fila de dientes que hacen clic muy rapido + roce suave, sin nada metalico
+            for (int i = 0; i < N_ZIP; i++) {
+                float t = i / (float)SR;
+                zph += (64.0f + 10.0f * sinf(TP * 2.3f * t) + 8.0f * t) / (float)SR;
+                if ((int)zph != zk) { zk = (int)zph; zage = 0.0f; }                  // diente nuevo
+                zage += 1.0f / (float)SR;
+                float rn = snd_rand();
+                zlp += (rn - zlp) * 0.55f;                                           // ruido sin graves
+                float tooth = (rn - zlp) * expf(-zage * 1100.0f) * 1.0f + 0.25f * sinf(TP * 2700.0f * zage) * expf(-zage * 700.0f);
+                float rub = (rn - zlp) * 0.10f;                                      // roce continuo del cursor
+                float env = (t < 0.02f ? t / 0.02f : 1.0f) * (t > 0.52f ? fmaxf(0.0f, (0.6f - t) / 0.08f) : 1.0f);
+                b_zip[i] = fsat((tooth + rub) * env * 9500.0f);
+            }
+        }
         ln = 0.0f;
         float ln2 = 0.0f;
         for (int i = 0; i < N_WIND; i++) {                   // viento lejano entre los arboles
@@ -94301,6 +94318,7 @@ static void synth_all(void)
     sfx_data[SFX_BEEP] = b_beep;     sfx_len[SFX_BEEP] = N_BEEP;
     sfx_data[SFX_POP] = b_pop;       sfx_len[SFX_POP] = N_POP;
     sfx_data[SFX_WIND] = b_wind;     sfx_len[SFX_WIND] = N_WIND;
+    sfx_data[SFX_ZIP] = b_zip;       sfx_len[SFX_ZIP] = N_ZIP;
     prox_build();
     for (int i = 0; i < 8; i++) voices[i].id = -1;
 }
@@ -95513,23 +95531,43 @@ static void draw_locker_hud(void)
     draw_frenzy_hud();
     u64 yc = GS_SETREG_RGBAQ(255, 230, 80, 0x80, 0), wc = GS_SETREG_RGBAQ(200, 200, 205, 0x80, 0);
     if (state == 3) return;                                  // cinematica del final: camara libre, sin rejas ni avisos
-    if (hide_id >= HID_TENT) {                               // dentro de la carpa: lona oscura con la abertura triangular de la entrada
-        u64 k = GS_SETREG_RGBAQ(34, 15, 6, 0x80, 0), kd = GS_SETREG_RGBAQ(16, 7, 3, 0x80, 0), ks = GS_SETREG_RGBAQ(70, 34, 14, 0x80, 0);
-        const int NB = 18; float y0 = H * 0.14f, y1 = H * 0.90f, cxm = W * 0.5f, bh = (y1 - y0) / NB;
-        gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, y0, 16777150, k);
-        gsKit_prim_sprite(gsGlobal, 0.0f, y1, W, H, 16777150, kd);
-        for (int b = 0; b < NB; b++) {                       // abertura en A: estrecha arriba, ancha abajo
-            float u = (b + 0.5f) / NB, hw = W * (0.015f + 0.215f * u);
-            float ya = y0 + b * bh, yb = ya + bh + 1.0f;
-            gsKit_prim_sprite(gsGlobal, 0.0f, ya, cxm - hw, yb, 16777150, (b & 1) ? k : kd);
-            gsKit_prim_sprite(gsGlobal, cxm + hw, ya, W, yb, 16777150, (b & 1) ? kd : k);
-            gsKit_prim_sprite(gsGlobal, cxm - hw - 5.0f, ya, cxm - hw, yb, 16777149, ks);      // costura de la abertura
-            gsKit_prim_sprite(gsGlobal, cxm + hw, ya, cxm + hw + 5.0f, yb, 16777149, ks);
+    if (hide_id >= HID_TENT) {                               // dentro de la carpa: lona en degradado con la abertura triangular de la entrada (se ve el exterior)
+        const float Z = 16777150.0f; (void)Z;
+        const int ZI = 16777150;
+#define HC(r_, g_, b_) GS_SETREG_RGBAQ(r_, g_, b_, 0x80, 0)
+#define HT(x1, y1, c1, x2, y2, c2, x3, y3, c3) gsKit_prim_triangle_gouraud_3d(gsGlobal, x1, y1, ZI, x2, y2, ZI, x3, y3, ZI, c1, c2, c3)
+        float cxm = W * 0.5f, ay = H * 0.20f, by = H * 0.80f, bl = W * 0.27f, br = W * 0.73f;
+        u64 cE = HC(16, 7, 3), cT = HC(46, 20, 7), cA = HC(98, 45, 14), cB = HC(116, 54, 17), cS = HC(26, 11, 4);
+        HT(0.0f, 0.0f, cE, cxm, 0.0f, cT, cxm, ay, cA);                        // panel izquierdo
+        HT(0.0f, 0.0f, cE, cxm, ay, cA, bl, by, cB);
+        HT(0.0f, 0.0f, cE, bl, by, cB, 0.0f, by, cS);
+        HT(W, 0.0f, cE, cxm, 0.0f, cT, cxm, ay, cA);                           // panel derecho
+        HT(W, 0.0f, cE, cxm, ay, cA, br, by, cB);
+        HT(W, 0.0f, cE, br, by, cB, W, by, cS);
+        {   u64 f0 = HC(18, 10, 5), f1 = HC(4, 2, 1);                          // piso de la carpa: borde delantero curvo
+            float fe = by - H * 0.03f;
+            HT(0.0f, by, f0, cxm, fe, f0, cxm, H, f1);
+            HT(cxm, fe, f0, W, by, f0, cxm, H, f1);
+            HT(0.0f, by, f0, 0.0f, H, f1, cxm, H, f1);
+            HT(W, by, f0, W, H, f1, cxm, H, f1);
         }
-        for (int q = 1; q < 4; q++) {                        // costuras de la lona a los lados
-            gsKit_prim_sprite(gsGlobal, W * 0.5f * (1.0f - 0.30f * q) - 3.0f, 0.0f, W * 0.5f * (1.0f - 0.30f * q), H, 16777149, ks);
-            gsKit_prim_sprite(gsGlobal, W * 0.5f * (1.0f + 0.30f * q), 0.0f, W * 0.5f * (1.0f + 0.30f * q) + 3.0f, H, 16777149, ks);
+        {   const float ex[2][4] = { { cxm, ay, bl, by }, { cxm, ay, br, by } }; // costuras claras en el borde de la abertura
+            for (int e = 0; e < 2; e++) {
+                float dx = ex[e][2] - ex[e][0], dy = ex[e][3] - ex[e][1], l = sqrtf(dx * dx + dy * dy), nx = dy / l * 3.5f, ny = -dx / l * 3.5f;
+                u64 s0 = HC(190, 106, 44), s1 = HC(124, 62, 24);
+                HT(ex[e][0] - nx, ex[e][1] - ny, s0, ex[e][0] + nx, ex[e][1] + ny, s0, ex[e][2] + nx, ex[e][3] + ny, s1);
+                HT(ex[e][0] - nx, ex[e][1] - ny, s0, ex[e][2] + nx, ex[e][3] + ny, s1, ex[e][2] - nx, ex[e][3] - ny, s1);
+            }
         }
+        {   u64 p0 = HC(24, 13, 8);                                            // varillas
+            for (int e = 0; e < 2; e++) {
+                float x = W * (e ? 0.704f : 0.296f);
+                HT(x - 2.0f, H * 0.46f, p0, x + 2.0f, H * 0.46f, p0, x + 2.0f, H * 0.81f, p0);
+                HT(x - 2.0f, H * 0.46f, p0, x + 2.0f, H * 0.81f, p0, x - 2.0f, H * 0.81f, p0);
+            }
+        }
+#undef HT
+#undef HC
         draw_text_c(H - 30.0f, "ESCONDIDO   CUADRADO: SALIR", 1, wc);
         return;
     }
@@ -100643,7 +100681,7 @@ static int ui_input(u32 newp)
         if (newp & (PAD_SQUARE | PAD_CIRCLE | PAD_CROSS)) {
             px = hid_x(hide_id) + hid_fx(hide_id) * hid_out(hide_id);
             pz = hid_z(hide_id) + hid_fz(hide_id) * hid_out(hide_id);
-            hide_id = -1; hide_hold = 0.0f; sfx_play(SFX_LOCK, 0.8f); noise_emit(cur_layer, px, pz, 10.0f);
+            { int tz_ = hide_id >= HID_TENT; hide_id = -1; hide_hold = 0.0f; sfx_play(tz_ ? SFX_ZIP : SFX_LOCK, 0.8f); } noise_emit(cur_layer, px, pz, 10.0f);
         }
         return 1;
     }
@@ -100943,7 +100981,7 @@ static void player_move(float dt, float t, const PadIn *in)
                 px = hid_x(ln); pz = hid_z(ln);
                 yaw = atan2f(hid_fx(ln), hid_fz(ln)); pitch = 0.0f;
                 vel_x = 0.0f; vel_z = 0.0f; walk_spd = 0.0f; fwd = str = turn = look = mag = 0.0f;
-                sfx_play(SFX_LOCK, 1.0f); noise_emit(cur_layer, px, pz, 8.0f);
+                sfx_play(ln >= HID_TENT ? SFX_ZIP : SFX_LOCK, 1.0f); noise_emit(cur_layer, px, pz, 8.0f);
             }
         } else hide_hold = 0.0f;
     }
@@ -100993,9 +101031,9 @@ static void player_move(float dt, float t, const PadIn *in)
     yaw += turn * 2.4f * dt * (sens_h / 5.0f);
     pitch = clampf(pitch + look * 1.7f * dt * (sens_v / 5.0f), -1.2217f, 1.3963f);   // -70 / +80 grados
     if (hide_id >= 0) {                                                // casillero: la vista queda limitada por la puerta
-        float by = atan2f(hid_fx(hide_id), hid_fz(hide_id)), lim_ = hide_id >= HID_TENT ? 0.30f : 0.12f;
+        float by = atan2f(hid_fx(hide_id), hid_fz(hide_id)), lim_ = hide_id >= HID_TENT ? 0.0f : 0.12f;
         yaw = by + clampf(wrap_pi(yaw - by), -lim_, lim_);
-        pitch = clampf(pitch, -0.10f, 0.10f);
+        pitch = hide_id >= HID_TENT ? 0.0f : clampf(pitch, -0.10f, 0.10f);
     }
     cpitch = cosf(pitch); spitch = sinf(pitch);
     step_kick -= step_kick * clampf(dt * 7.0f, 0.0f, 1.0f);        // el golpe de la pisada se disipa...
