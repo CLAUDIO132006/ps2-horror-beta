@@ -10250,7 +10250,7 @@ static int glow_z(float czv, float rad)
 // delante ves el hueco, detras queda el rastro que se cierra. Solo depende de la POSICION y la VELOCIDAD del jugador, no de la camara.
 // No hay particulas ni volumen: solo ~2 triangulos por celda a la vista, sin mezcla doble (una capa).
 #define FG_N 34
-#define FG_S 0.8f
+#define FG_S 0.5f
 #define FG_TM 96
 static int fog_lv = 1;                              // 0 NO, 1 PRUEBA (solo alrededor del cartel del inicio), 2 COMPLETA (todo el mapa)
 static unsigned char fog_nz[64 * 64];               // ruido tileable (se genera una vez)
@@ -10286,9 +10286,9 @@ static void fog_tick(float dt)                       // 20 Hz: envejece el rastr
     for (int k = 0; k < fog_tn; k++) fog_ta[k] += dt;
     while (fog_tn > 0) { int tail = (fog_th - fog_tn + FG_TM) % FG_TM; if (fog_ta[tail] < fog_tT[tail]) break; fog_tn--; }      // se borran las que ya cerraron
     float ex = px - fog_lx, ez = pz - fog_lz;
-    if ((ex * ex + ez * ez > 0.45f * 0.45f || fog_tn == 0) && !(cur_layer != 0 || climbing)) {
+    if ((ex * ex + ez * ez > 0.25f * 0.25f || fog_tn == 0) && !(cur_layer != 0 || climbing)) {
         int k = fog_th; fog_th = (fog_th + 1) % FG_TM; if (fog_tn < FG_TM) fog_tn++;
-        fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 0.8f + 0.18f * sp; fog_tT[k] = 2.4f + 0.3f * sp; fog_ts[k] = 1.0f;
+        fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 0.36f + 0.05f * sp; fog_tT[k] = 1.5f + 0.15f * sp; fog_ts[k] = 1.0f;
         fog_lx = px; fog_lz = pz;
     }
 }
@@ -10322,7 +10322,7 @@ static void draw_fog(float t)
     const int gx0 = (int)floorf(px / FG_S) - FG_N / 2, gz0 = (int)floorf(pz / FG_S) - FG_N / 2;
     memset(fg_cl, 0, sizeof(fg_cl)); memset(fg_dx, 0, sizeof(fg_dx)); memset(fg_dz, 0, sizeof(fg_dz)); memset(fg_rim, 0, sizeof(fg_rim));
     {   float sp = clampf(walk_spd, 0.0f, 6.0f);                                            // la huella viva: sigue exactamente tus pies
-        fog_stamp(px, pz, 0.8f + 0.18f * sp, 1.0f, gx0, gz0);
+        fog_stamp(px, pz, 0.36f + 0.05f * sp, 1.0f, gx0, gz0);
         for (int k = 0; k < fog_tn; k++) {
             int id = (fog_th - 1 - k + FG_TM * 2) % FG_TM;
             float e = 1.0f - fog_ta[id] / fog_tT[id]; if (e <= 0.0f) continue;
@@ -10344,7 +10344,7 @@ static void draw_fog(float t)
             float wx = (float)(gx0 + i) * FG_S, wz = (float)(gz0 + j) * FG_S;
             va[j][i] = 0.0f; vcz[j][i] = -1.0f;
             float ddx = wx - px, ddz = wz - pz, dist = sqrtf(ddx * ddx + ddz * ddz);
-            float ed = clampf((12.0f - dist) * (1.0f / 4.0f), 0.0f, 1.0f);                  // borde de la malla
+            float ed = clampf((8.0f - dist) * (1.0f / 3.0f), 0.0f, 1.0f);                  // borde de la malla
             if (fog_lv == 1) { float zx = wx - MAPB_X, zz_ = wz - MAPB_Z, zd = sqrtf(zx * zx + zz_ * zz_); ed *= clampf((26.0f - zd) * (1.0f / 8.0f), 0.0f, 1.0f); }   // PRUEBA: solo cerca del cartel
             if (ed <= 0.0f) continue;
             int cx = (int)floorf(wx * 0.25f), cz = (int)floorf(wz * 0.25f);
