@@ -10242,15 +10242,15 @@ static int glow_z(float czv, float rad)
 
 
 // ======================= NIEBLA RASANTE INTERACTIVA (opcion NIEBLA) =======================
-// Una sola capa horizontal de niebla pegada al suelo (0.3-0.6 m), hecha con una malla de 26x26 vertices (cada 1.25 m) anclada al MUNDO alrededor del
+// Una sola capa gruesa de niebla pegada al suelo (0.3-0.8 m), hecha con una malla de 34x34 vertices (cada 0.8 m) anclada al MUNDO alrededor del
 // jugador. Cada vertice lleva un alfa que sale de una tabla de ruido de 64x64 (4 KB) que se desliza lento y se deforma (diferentes densidades, bordes
-// suaves, sin textura estatica). INTERACCION: el jugador deja un rastro de huellas (hasta 40 puntos, cada ~0.35 m); cada huella abre un hueco (radio ~1 m
+// suaves, sin textura estatica). INTERACCION: el jugador deja un rastro de huellas (hasta 96 puntos, cada ~0.45 m); cada huella abre un hueco (radio ~1 m
 // parado, ~1.7 caminando, ~2.3 corriendo), empuja el dibujo de la niebla hacia los lados (se acumula un borde mas denso) y se va cerrando sola en ~4-5 s:
 // delante ves el hueco, detras queda el rastro que se cierra. Solo depende de la POSICION y la VELOCIDAD del jugador, no de la camara.
 // No hay particulas ni volumen: solo ~2 triangulos por celda a la vista, sin mezcla doble (una capa).
-#define FG_N 26
-#define FG_S 1.25f
-#define FG_TM 40
+#define FG_N 34
+#define FG_S 0.8f
+#define FG_TM 96
 static int fog_lv = 1;                              // 0 NO, 1 PRUEBA (solo alrededor del cartel del inicio), 2 COMPLETA (todo el mapa)
 static unsigned char fog_nz[64 * 64];               // ruido tileable (se genera una vez)
 static unsigned char fog_out[MH][MW];               // 1 = celda al aire libre (sin casas ni paredes): ahi si hay niebla
@@ -10285,9 +10285,9 @@ static void fog_tick(float dt)                       // 20 Hz: envejece el rastr
     for (int k = 0; k < fog_tn; k++) fog_ta[k] += dt;
     while (fog_tn > 0) { int tail = (fog_th - fog_tn + FG_TM) % FG_TM; if (fog_ta[tail] < fog_tT[tail]) break; fog_tn--; }      // se borran las que ya cerraron
     float ex = px - fog_lx, ez = pz - fog_lz;
-    if ((ex * ex + ez * ez > 0.35f * 0.35f || fog_tn == 0) && !(cur_layer != 0 || climbing)) {
+    if ((ex * ex + ez * ez > 0.45f * 0.45f || fog_tn == 0) && !(cur_layer != 0 || climbing)) {
         int k = fog_th; fog_th = (fog_th + 1) % FG_TM; if (fog_tn < FG_TM) fog_tn++;
-        fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 1.0f + 0.25f * sp; fog_tT[k] = 3.6f + 0.3f * sp; fog_ts[k] = 0.65f + 0.1f * sp;
+        fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 0.8f + 0.18f * sp; fog_tT[k] = 6.0f + 0.5f * sp; fog_ts[k] = 1.0f;
         fog_lx = px; fog_lz = pz;
     }
 }
@@ -10303,9 +10303,9 @@ static void fog_stamp(float x, float z, float r, float env, int gx0, int gz0)   
             float d = sqrtf(d2), dn = d / r;
             if (dn < 1.0f) { float b = 1.0f - dn; b = b * b * (3.0f - 2.0f * b); fg_cl[j][i] += env * b; }
             float ux = d > 0.05f ? wx / d : 0.0f, uz = d > 0.05f ? wz / d : 0.0f;
-            float push = env * (1.0f - d / Rw) * 1.6f;
+            float push = env * (1.0f - d / Rw) * 1.1f;
             fg_dx[j][i] += ux * push; fg_dz[j][i] += uz * push;
-            if (dn > 0.6f) { float rr = 1.0f - fabsf(dn - 1.15f) / 0.55f; if (rr > 0.0f) fg_rim[j][i] += env * rr * 0.5f; }       // borde de niebla amontonada
+            if (dn > 0.6f) { float rr = 1.0f - fabsf(dn - 1.15f) / 0.55f; if (rr > 0.0f) fg_rim[j][i] += env * rr * 0.35f; }       // borde de niebla amontonada
         }
 }
 static void draw_fog(float t)
@@ -10321,13 +10321,13 @@ static void draw_fog(float t)
     const int gx0 = (int)floorf(px / FG_S) - FG_N / 2, gz0 = (int)floorf(pz / FG_S) - FG_N / 2;
     memset(fg_cl, 0, sizeof(fg_cl)); memset(fg_dx, 0, sizeof(fg_dx)); memset(fg_dz, 0, sizeof(fg_dz)); memset(fg_rim, 0, sizeof(fg_rim));
     {   float sp = clampf(walk_spd, 0.0f, 6.0f);                                            // la huella viva: sigue exactamente tus pies
-        fog_stamp(px, pz, 1.0f + 0.25f * sp, 0.65f + 0.1f * sp, gx0, gz0);
+        fog_stamp(px, pz, 0.8f + 0.18f * sp, 1.0f, gx0, gz0);
         for (int k = 0; k < fog_tn; k++) {
             int id = (fog_th - 1 - k + FG_TM * 2) % FG_TM;
             float e = 1.0f - fog_ta[id] / fog_tT[id]; if (e <= 0.0f) continue;
             float dx = fog_tx[id] - px, dz = fog_tz[id] - pz;
-            if (dx * dx + dz * dz > 17.0f * 17.0f) continue;
-            fog_stamp(fog_tx[id], fog_tz[id], fog_tr[id], e * e * fog_ts[id], gx0, gz0);
+            if (dx * dx + dz * dz > 15.0f * 15.0f) continue;
+            fog_stamp(fog_tx[id], fog_tz[id], fog_tr[id] * (0.55f + 0.45f * fminf(1.0f, e * 1.6f)), fminf(1.0f, e * 2.2f) * fog_ts[id], gx0, gz0);   // el hueco se mantiene y luego se achica cerrandose
         }
     }
     const float tt = t + 2.0f * sinf(t * 0.07f);                                            // velocidad de deriva variable
@@ -10343,7 +10343,7 @@ static void draw_fog(float t)
             float wx = (float)(gx0 + i) * FG_S, wz = (float)(gz0 + j) * FG_S;
             va[j][i] = 0.0f; vcz[j][i] = -1.0f;
             float ddx = wx - px, ddz = wz - pz, dist = sqrtf(ddx * ddx + ddz * ddz);
-            float ed = clampf((14.5f - dist) * (1.0f / 4.5f), 0.0f, 1.0f);                  // borde de la malla
+            float ed = clampf((12.0f - dist) * (1.0f / 4.0f), 0.0f, 1.0f);                  // borde de la malla
             if (fog_lv == 1) { float zx = wx - MAPB_X, zz_ = wz - MAPB_Z, zd = sqrtf(zx * zx + zz_ * zz_); ed *= clampf((26.0f - zd) * (1.0f / 8.0f), 0.0f, 1.0f); }   // PRUEBA: solo cerca del cartel
             if (ed <= 0.0f) continue;
             int cx = (int)floorf(wx * 0.25f), cz = (int)floorf(wz * 0.25f);
@@ -10352,12 +10352,15 @@ static void draw_fog(float t)
             float su = (wx - fg_dx[j][i] + wob_r[j]) * 0.09f, sv = (wz - fg_dz[j][i] + wob_c[i]) * 0.09f;   // el dibujo de la niebla se empuja hacia los lados
             float n1 = fog_noise(su + o1u, sv + o1v), n2 = fog_noise(su * 2.3f + o2u + 17.0f, sv * 2.3f + o2v + 9.0f);
             float d = 0.62f * n1 + 0.38f * n2;
-            d = clampf((d - 0.34f) * (1.0f / 0.34f), 0.0f, 1.0f); d = d * d * (3.0f - 2.0f * d);     // zonas ralas y zonas densas
+            d = clampf((d - 0.22f) * (1.0f / 0.36f), 0.0f, 1.0f); d = d * d * (3.0f - 2.0f * d);     // capa gruesa con zonas ralas y zonas densas
             d *= 1.0f + fg_rim[j][i];
             float hole = clampf((dist - 0.9f) * (1.0f / 2.0f), 0.0f, 1.0f);                  // nunca tapa la camara
-            float a = 62.0f * d * (1.0f - cl) * ed * hole * (spec_day ? 0.8f : 1.0f);
+            float enz = fog_noise(wx * 1.1f + 3.0f, wz * 1.1f + 7.0f);                         // ruido fino: el borde del hueco sale irregular, no redondo
+            float hf = clampf((cl - 0.30f + (0.5f - enz) * 0.55f) * 2.6f, 0.0f, 1.0f);
+            float a = 100.0f * d * (1.0f - hf) * ed * hole * (spec_day ? 0.85f : 1.0f);
+            if (a > 88.0f) a = 88.0f;                                                      // nunca opaca del todo: se siguen viendo los objetos del suelo
             if (a < 1.5f) continue;
-            float wy = fy + 0.28f + 0.30f * d * (1.0f - cl);                                 // donde es densa sube un poco: no es un plano liso
+            float wy = fy + 0.30f + 0.50f * d * (1.0f - hf);                                 // donde es densa sube un poco: no es un plano liso
             float cy0 = wy - cam_y, cz0 = ddx * fx + ddz * fz, cxv = ddx * rx + ddz * rz;
             float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
             if (czv < 0.35f) continue;
