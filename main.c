@@ -10241,146 +10241,161 @@ static int glow_z(float czv, float rad)
 }
 
 
-// ======================= NIEBLA INTERACTIVA (opcion NIEBLA) =======================
-// 8-12 planos (billboards) con una textura de 64x64 (PSMT8, 4 KB + paleta 1 KB) que se reutilizan siempre: nunca se crea ni se destruye nada.
-// Los planos viven en una malla que se repite cada FOG_P metros alrededor del jugador (la niebla "llena" todo el mapa con solo 12 planos).
-// Cada plano deriva lento (velocidad y direccion propias). La logica corre a 20 Hz: si el jugador esta cerca, el plano se empuja hacia afuera
-// (mas fuerte y mas rapido si corres), y cuando te alejas vuelve despacio (0.3/s) a su posicion original. El dibujo es un sprite por plano,
-// ordenado de lejos a cerca, con alfa que se desvanece cerca de ti (abertura), lejos (limite de distancia) y por iluminacion.
-#define NFOG 12
-#define FOG_P 44.0f
-static int fog_lv = 2;                              // 0 NO, 1 LIGERA (8 planos), 2 NORMAL (10), 3 DENSA (12)
-static unsigned char fog_img[64 * 64] __attribute__((aligned(64)));
-static unsigned int fog_pal[256] __attribute__((aligned(64)));
-static GSTEXTURE fog_tex;
-static int fog_ok;
-static struct { float u, v, ox, oz, w, h, yc, ang, spd, a0, ph; } fg[NFOG];
+// ======================= NIEBLA RASANTE INTERACTIVA (opcion NIEBLA) =======================
+// Una sola capa horizontal de niebla pegada al suelo (0.3-0.6 m), hecha con una malla de 26x26 vertices (cada 1.25 m) anclada al MUNDO alrededor del
+// jugador. Cada vertice lleva un alfa que sale de una tabla de ruido de 64x64 (4 KB) que se desliza lento y se deforma (diferentes densidades, bordes
+// suaves, sin textura estatica). INTERACCION: el jugador deja un rastro de huellas (hasta 40 puntos, cada ~0.35 m); cada huella abre un hueco (radio ~1 m
+// parado, ~1.7 caminando, ~2.3 corriendo), empuja el dibujo de la niebla hacia los lados (se acumula un borde mas denso) y se va cerrando sola en ~4-5 s:
+// delante ves el hueco, detras queda el rastro que se cierra. Solo depende de la POSICION y la VELOCIDAD del jugador, no de la camara.
+// No hay particulas ni volumen: solo ~2 triangulos por celda a la vista, sin mezcla doble (una capa).
+#define FG_N 26
+#define FG_S 1.25f
+#define FG_TM 40
+static int fog_lv = 1;                              // 0 NO, 1 PRUEBA (solo alrededor del cartel del inicio), 2 COMPLETA (todo el mapa)
+static unsigned char fog_nz[64 * 64];               // ruido tileable (se genera una vez)
+static unsigned char fog_out[MH][MW];               // 1 = celda al aire libre (sin casas ni paredes): ahi si hay niebla
 static int fog_init;
-static float fog_acc, fog_last_t, fog_clock;
-static int fog_swz(int i) { int k = i & 31; if (k >= 8 && k < 16) k += 8; else if (k >= 16 && k < 24) k -= 8; return (i & ~31) + k; }
-static float fog_frac(float x) { return x - floorf(x); }
-static int fog_prepare(void)
+static float fog_tx[FG_TM], fog_tz[FG_TM], fog_ta[FG_TM], fog_tr[FG_TM], fog_tT[FG_TM], fog_ts[FG_TM];   // rastro: posicion, edad, radio, duracion, fuerza
+static int fog_th, fog_tn;                          // cabeza del anillo / cuantos puntos hay
+static float fog_acc, fog_last_t, fog_lx, fog_lz;
+static float fg_cl[FG_N][FG_N], fg_dx[FG_N][FG_N], fg_dz[FG_N][FG_N], fg_rim[FG_N][FG_N];
+static float fog_noise(float u, float v)             // bilineal, con vuelta (tileable)
 {
-    if (fog_ok) return fog_ok > 0;
-    for (int y = 0; y < 64; y++)
-        for (int x = 0; x < 64; x++) {
-            float nx = ((float)x + 0.5f) / 32.0f - 1.0f, ny = ((float)y + 0.5f) / 32.0f - 1.0f;
-            float r = sqrtf(nx * nx + ny * ny), f = 1.0f - r; if (f < 0.0f) f = 0.0f;
-            f = f * f * (3.0f - 2.0f * f);                                           // borde suave: llega a 0 antes del limite de la textura
-            float n = 0.5f + 0.5f * (0.6f * sinf(nx * 5.3f + 1.2f) * sinf(ny * 4.1f + 0.7f) + 0.4f * sinf(nx * 9.1f - ny * 7.3f + 2.0f));
-            float a = f * (0.45f + 0.55f * n);
-            int ia = (int)(a * 300.0f); if (ia > 255) ia = 255;
-            fog_img[y * 64 + x] = (unsigned char)ia;
-        }
-    for (int i = 0; i < 256; i++) fog_pal[fog_swz(i)] = (0x80u * (unsigned int)i / 255u) << 24 | 0x00FFFFFFu;   // blanco; el alfa de la textura es el indice
-    GSTEXTURE *t = &fog_tex;
-    t->Width = 64; t->Height = 64; t->PSM = GS_PSM_T8; t->TBW = 1;
-    t->Mem = (u32 *)fog_img; t->Clut = fog_pal; t->ClutPSM = GS_PSM_CT32; t->ClutStorageMode = GS_CLUT_STORAGE_CSM1;
-    t->Filter = GS_FILTER_LINEAR; t->Delayed = 0;
-    t->Vram = gsKit_vram_alloc(gsGlobal, gsKit_texture_size(64, 64, GS_PSM_T8), GSKIT_ALLOC_USERBUFFER);
-    t->VramClut = gsKit_vram_alloc(gsGlobal, gsKit_texture_size(16, 16, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
-    if (t->Vram == GSKIT_ALLOC_ERROR || t->VramClut == GSKIT_ALLOC_ERROR) { fog_ok = -1; return 0; }
-    gsKit_texture_upload(gsGlobal, t);
-    fog_ok = 1;
-    return 1;
+    float fu = floorf(u), fv = floorf(v); int iu = (int)fu & 63, iv = (int)fv & 63, ju = (iu + 1) & 63, jv = (iv + 1) & 63;
+    float a = u - fu, b = v - fv;
+    float n00 = fog_nz[iv * 64 + iu], n10 = fog_nz[iv * 64 + ju], n01 = fog_nz[jv * 64 + iu], n11 = fog_nz[jv * 64 + ju];
+    return ((n00 + (n10 - n00) * a) * (1.0f - b) + (n01 + (n11 - n01) * a) * b) * (1.0f / 255.0f);
 }
 static void fog_setup(void)
 {
     fog_init = 1;
-    for (int i = 0; i < NFOG; i++) {
-        float fi = (float)i;
-        fg[i].u = FOG_P * fog_frac(0.5f + fi * 0.618034f); fg[i].v = FOG_P * fog_frac(0.3f + fi * 0.754878f);
-        fg[i].w = 7.5f + 2.5f * fog_frac(fi * 0.37f); fg[i].h = 3.0f + 1.2f * fog_frac(fi * 0.61f);
-        fg[i].yc = 0.9f + 0.6f * fog_frac(fi * 0.43f);
-        fg[i].ang = fi * 2.399f; fg[i].spd = 0.18f + 0.22f * fog_frac(fi * 0.29f);
-        fg[i].a0 = 0.60f + 0.40f * fog_frac(fi * 0.53f); fg[i].ph = fi * 1.7f;
-        fg[i].ox = fg[i].oz = 0.0f;
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            float fx_ = (float)x * 0.0981748f, fy_ = (float)y * 0.0981748f;           // 2*pi/64: frecuencias enteras = sin costura
+            float v = 0.5f + 0.5f * (0.34f * sinf(fx_ * 2.0f + sinf(fy_ * 3.0f) * 0.9f + 0.7f) + 0.30f * sinf(fy_ * 2.0f - fx_ * 3.0f + 2.1f)
+                                     + 0.20f * sinf((fx_ + fy_) * 4.0f + 1.3f) + 0.16f * sinf(fx_ * 5.0f - fy_ * 4.0f + 4.0f));
+            fog_nz[y * 64 + x] = (unsigned char)(clampf(v, 0.0f, 1.0f) * 255.0f);
+        }
+    for (int z = 0; z < MH; z++) for (int x = 0; x < MW; x++) fog_out[z][x] = (unsigned char)(cell_info(map0[z][x], 0).kind == 0);
+    fog_th = fog_tn = 0; fog_lx = px; fog_lz = pz;
+}
+static void fog_tick(float dt)                       // 20 Hz: envejece el rastro y agrega una huella nueva cada ~0.35 m
+{
+    float sp = clampf(walk_spd, 0.0f, 6.0f);
+    for (int k = 0; k < fog_tn; k++) fog_ta[k] += dt;
+    while (fog_tn > 0) { int tail = (fog_th - fog_tn + FG_TM) % FG_TM; if (fog_ta[tail] < fog_tT[tail]) break; fog_tn--; }      // se borran las que ya cerraron
+    float ex = px - fog_lx, ez = pz - fog_lz;
+    if ((ex * ex + ez * ez > 0.35f * 0.35f || fog_tn == 0) && !(cur_layer != 0 || climbing)) {
+        int k = fog_th; fog_th = (fog_th + 1) % FG_TM; if (fog_tn < FG_TM) fog_tn++;
+        fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 1.0f + 0.25f * sp; fog_tT[k] = 3.6f + 0.3f * sp; fog_ts[k] = 0.65f + 0.1f * sp;
+        fog_lx = px; fog_lz = pz;
     }
 }
-static void fog_tick(float dt, int n)                    // 20 Hz: deriva + empuje del jugador + regreso lento
+static void fog_stamp(float x, float z, float r, float env, int gx0, int gz0)      // abre un hueco y empuja la niebla hacia afuera
 {
-    fog_clock += dt;
-    const float sp = clampf(walk_spd, 0.0f, 6.0f);
-    const float R = 3.4f + 0.8f * sp;                      // radio de la abertura: crece al caminar y mas al correr
-    for (int i = 0; i < n; i++) {
-        float a = fg[i].ang + 0.35f * sinf(fog_clock * 0.07f + fg[i].ph);
-        fg[i].u += cosf(a) * fg[i].spd * dt; fg[i].v += sinf(a) * fg[i].spd * dt;
-        fg[i].u -= FOG_P * floorf(fg[i].u / FOG_P); fg[i].v -= FOG_P * floorf(fg[i].v / FOG_P);
-        float rx_ = fg[i].u - px, rz_ = fg[i].v - pz;
-        rx_ -= FOG_P * floorf(rx_ / FOG_P + 0.5f); rz_ -= FOG_P * floorf(rz_ / FOG_P + 0.5f);
-        float d = sqrtf(rx_ * rx_ + rz_ * rz_), Dx = 0.0f, Dz = 0.0f;
-        if (d < R) {
-            float f = R - d, ax, az;
-            if (d > 0.25f) { ax = rx_ / d; az = rz_ / d; } else { ax = cosf(fg[i].ang); az = sinf(fg[i].ang); }
-            float sg = (i & 1) ? 1.0f : -1.0f, w = 0.25f * f * clampf(sp * 0.4f, 0.0f, 1.0f);
-            Dx = ax * f - az * sg * w + vel_x * 0.45f * (f / R);                  // se aparta, gira un poco y la arrastra tu paso
-            Dz = az * f + ax * sg * w + vel_z * 0.45f * (f / R);
+    const float Rw = r * 1.7f, inv = 1.0f / FG_S;
+    int i0 = (int)floorf((x - Rw) * inv) - gx0, i1 = (int)floorf((x + Rw) * inv) - gx0 + 1, j0 = (int)floorf((z - Rw) * inv) - gz0, j1 = (int)floorf((z + Rw) * inv) - gz0 + 1;
+    if (i0 < 0) i0 = 0; if (j0 < 0) j0 = 0; if (i1 > FG_N - 1) i1 = FG_N - 1; if (j1 > FG_N - 1) j1 = FG_N - 1;
+    for (int j = j0; j <= j1; j++)
+        for (int i = i0; i <= i1; i++) {
+            float wx = (float)(gx0 + i) * FG_S - x, wz = (float)(gz0 + j) * FG_S - z, d2 = wx * wx + wz * wz;
+            if (d2 >= Rw * Rw) continue;
+            float d = sqrtf(d2), dn = d / r;
+            if (dn < 1.0f) { float b = 1.0f - dn; b = b * b * (3.0f - 2.0f * b); fg_cl[j][i] += env * b; }
+            float ux = d > 0.05f ? wx / d : 0.0f, uz = d > 0.05f ? wz / d : 0.0f;
+            float push = env * (1.0f - d / Rw) * 1.6f;
+            fg_dx[j][i] += ux * push; fg_dz[j][i] += uz * push;
+            if (dn > 0.6f) { float rr = 1.0f - fabsf(dn - 1.15f) / 0.55f; if (rr > 0.0f) fg_rim[j][i] += env * rr * 0.5f; }       // borde de niebla amontonada
         }
-        float dm = Dx * Dx + Dz * Dz, om = fg[i].ox * fg[i].ox + fg[i].oz * fg[i].oz;
-        float rate = dm > om ? (2.0f + 0.7f * sp) : 0.30f;                         // aparta rapido, regresa despacio
-        float k = 1.0f - expf(-rate * dt);
-        fg[i].ox += (Dx - fg[i].ox) * k; fg[i].oz += (Dz - fg[i].oz) * k;
-    }
 }
 static void draw_fog(float t)
 {
-    if (fog_lv <= 0 || climbing || state == 1) return;
+    if (fog_lv <= 0 || cur_layer != 0 || climbing || state == 1) return;
     if (!fog_init) fog_setup();
-    const int n = fog_lv == 1 ? 8 : (fog_lv == 2 ? 10 : 12);
     float dt = t - fog_last_t; fog_last_t = t;
     if (dt < 0.0f || dt > 0.25f) dt = 0.0f;
     fog_acc += dt;
-    for (int it = 0; it < 3 && fog_acc >= 0.05f; it++) { fog_tick(0.05f, n); fog_acc -= 0.05f; }
+    for (int it = 0; it < 3 && fog_acc >= 0.05f; it++) { fog_tick(0.05f); fog_acc -= 0.05f; }
     if (fog_acc > 0.15f) fog_acc = 0.0f;
-    if (!fog_prepare()) return;
-    const float fy = cur_layer ? SEWER_Y : 0.0f, lvm = fog_lv == 1 ? 0.85f : (fog_lv == 2 ? 1.0f : 1.3f);
-    struct { float cz, sx, sy, hw, hh, a, r, g, b; int idx; } q[NFOG]; int nq = 0;
-    for (int i = 0; i < n; i++) {
-        float rx_ = fg[i].u - px, rz_ = fg[i].v - pz;
-        rx_ -= FOG_P * floorf(rx_ / FOG_P + 0.5f); rz_ -= FOG_P * floorf(rz_ / FOG_P + 0.5f);
-        float dx = rx_ + fg[i].ox, dz = rz_ + fg[i].oz, dist = sqrtf(dx * dx + dz * dz);
-        float df = clampf((21.0f - dist) * (1.0f / 9.0f), 0.0f, 1.0f);              // limite de distancia
-        float hf = clampf((dist - 1.2f) * (1.0f / 4.3f), 0.0f, 1.0f); hf = hf * hf * (3.0f - 2.0f * hf);   // abertura alrededor del jugador
-        if (df <= 0.0f || hf <= 0.0f) continue;
-        float cy0 = fy + fg[i].yc - cam_y;
-        float cxv = dx * rx + dz * rz, cz0 = dx * fx + dz * fz;
-        float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
-        if (czv < 0.6f) continue;
-        { float qx = cxv * cam_rc - cyv * cam_rs; cyv = cxv * cam_rs + cyv * cam_rc; cxv = qx; }
-        float nf = clampf((czv - 1.2f) * (1.0f / 2.8f), 0.0f, 1.0f);               // cerca de la camara se desvanece (sin pantallazos)
-        float a = 44.0f * fg[i].a0 * lvm * df * hf * nf * (cur_layer ? 0.7f : 1.0f);
-        if (a < 2.0f) continue;
-        float hw = fg[i].w * 0.5f / czv * FOCAL, hh = fg[i].h * 0.5f / czv * FOCAL, sx = W * 0.5f + cxv / czv * FOCAL, sy = H * 0.5f - cyv / czv * FOCAL;
-        if (sx + hw < 0.0f || sx - hw > W || sy + hh < 0.0f || sy - hh > H) continue;
-        float cr, cg, cb;                                                          // iluminacion: ambiente + linterna + fogatas / postes
-        if (spec_day) { cr = 225.0f; cg = 235.0f; cb = 245.0f; }
-        else {
-            float amb = 0.10f, wx = px + dx, wz = pz + dz, wy = fy + fg[i].yc;
-            if (flash_on) { float att = 1.0f - sqrtf(dist * dist + (wy - cam_y) * (wy - cam_y)) / amb_r; if (att > 0.0f) amb += att * att * 0.9f; }
-            float lr = 0.0f, lg = 0.0f, lb = 0.0f;
-            for (int k = 0; k < fire_n; k++) {
-                float ex = wx - fire_l[k][0], ey = wy - fire_l[k][1], ez = wz - fire_l[k][2], q2 = ex * ex + ey * ey + ez * ez, R_ = fire_l[k][7];
-                if (q2 >= R_ * R_) continue;
-                float at = 1.0f - sqrtf(q2) / R_; at = at * at * fire_l[k][3] * 0.55f;
-                lr += at * fire_l[k][4]; lg += at * fire_l[k][5]; lb += at * fire_l[k][6];
-            }
-            cr = 150.0f * amb + 255.0f * lr; cg = 165.0f * amb + 255.0f * lg; cb = 185.0f * amb + 255.0f * lb;
+
+    const int gx0 = (int)floorf(px / FG_S) - FG_N / 2, gz0 = (int)floorf(pz / FG_S) - FG_N / 2;
+    memset(fg_cl, 0, sizeof(fg_cl)); memset(fg_dx, 0, sizeof(fg_dx)); memset(fg_dz, 0, sizeof(fg_dz)); memset(fg_rim, 0, sizeof(fg_rim));
+    {   float sp = clampf(walk_spd, 0.0f, 6.0f);                                            // la huella viva: sigue exactamente tus pies
+        fog_stamp(px, pz, 1.0f + 0.25f * sp, 0.65f + 0.1f * sp, gx0, gz0);
+        for (int k = 0; k < fog_tn; k++) {
+            int id = (fog_th - 1 - k + FG_TM * 2) % FG_TM;
+            float e = 1.0f - fog_ta[id] / fog_tT[id]; if (e <= 0.0f) continue;
+            float dx = fog_tx[id] - px, dz = fog_tz[id] - pz;
+            if (dx * dx + dz * dz > 17.0f * 17.0f) continue;
+            fog_stamp(fog_tx[id], fog_tz[id], fog_tr[id], e * e * fog_ts[id], gx0, gz0);
         }
-        int j = nq++;                                                              // inserta ordenado de lejos a cerca
-        while (j > 0 && q[j - 1].cz < czv) { q[j] = q[j - 1]; j--; }
-        q[j].cz = czv; q[j].sx = sx; q[j].sy = sy; q[j].hw = hw; q[j].hh = hh; q[j].a = a; q[j].r = cr; q[j].g = cg; q[j].b = cb; q[j].idx = i;
     }
-    if (!nq) return;
-    gsKit_set_primalpha(gsGlobal, BLEND_STD, 0);
-    gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
-    for (int k = 0; k < nq; k++) {
-        float x0 = q[k].sx - q[k].hw, x1 = q[k].sx + q[k].hw, y0 = q[k].sy - q[k].hh, y1 = q[k].sy + q[k].hh;
-        float cx0 = fmaxf(x0, -60.0f), cx1 = fminf(x1, W + 60.0f), cy0 = fmaxf(y0, -60.0f), cy1 = fminf(y1, H + 60.0f);
-        float u0 = 64.0f * (cx0 - x0) / (x1 - x0), u1 = 64.0f * (cx1 - x0) / (x1 - x0), v0 = 64.0f * (cy0 - y0) / (y1 - y0), v1 = 64.0f * (cy1 - y0) / (y1 - y0);
-        if (q[k].idx & 1) { float tu = 64.0f - u0; u0 = 64.0f - u1; u1 = tu; }           // la mitad de los planos van espejados
-        int cr = (int)clampf(q[k].r * 0.5f, 0.0f, 128.0f), cg = (int)clampf(q[k].g * 0.5f, 0.0f, 128.0f), cb = (int)clampf(q[k].b * 0.5f, 0.0f, 128.0f);
-        gsKit_prim_sprite_texture(gsGlobal, &fog_tex, cx0, cy0, u0, v0, cx1, cy1, u1, v1, glow_z(q[k].cz, 0.1f), GS_SETREG_RGBAQ(cr, cg, cb, ba((int)q[k].a), 0x00));
-    }
+    const float tt = t + 2.0f * sinf(t * 0.07f);                                            // velocidad de deriva variable
+    const float o1u = tt * 0.0315f, o1v = tt * 0.0190f, o2u = -tt * 0.0160f, o2v = tt * 0.0240f;
+    float wob_c[FG_N], wob_r[FG_N];                                                          // deformacion lenta (una por columna / fila)
+    for (int i = 0; i < FG_N; i++) { wob_c[i] = 1.4f * sinf(t * 0.13f + (float)(gz0 + i) * 0.37f); wob_r[i] = 1.4f * sinf(t * 0.11f + (float)(gx0 + i) * 0.31f); }
+
+    const float fy = 0.0f;
+    static float vsx[FG_N][FG_N], vsy[FG_N][FG_N], vcz[FG_N][FG_N], va[FG_N][FG_N], vr[FG_N][FG_N], vg[FG_N][FG_N], vb[FG_N][FG_N];
+    static int vz[FG_N][FG_N];
+    for (int j = 0; j < FG_N; j++)
+        for (int i = 0; i < FG_N; i++) {
+            float wx = (float)(gx0 + i) * FG_S, wz = (float)(gz0 + j) * FG_S;
+            va[j][i] = 0.0f; vcz[j][i] = -1.0f;
+            float ddx = wx - px, ddz = wz - pz, dist = sqrtf(ddx * ddx + ddz * ddz);
+            float ed = clampf((14.5f - dist) * (1.0f / 4.5f), 0.0f, 1.0f);                  // borde de la malla
+            if (fog_lv == 1) { float zx = wx - MAPB_X, zz_ = wz - MAPB_Z, zd = sqrtf(zx * zx + zz_ * zz_); ed *= clampf((26.0f - zd) * (1.0f / 8.0f), 0.0f, 1.0f); }   // PRUEBA: solo cerca del cartel
+            if (ed <= 0.0f) continue;
+            int cx = (int)floorf(wx * 0.25f), cz = (int)floorf(wz * 0.25f);
+            if (cx < 0 || cz < 0 || cx >= MW || cz >= MH || !fog_out[cz][cx]) continue;     // nada dentro de casas ni sobre paredes
+            float cl = fg_cl[j][i]; if (cl > 1.0f) cl = 1.0f;
+            float su = (wx - fg_dx[j][i] + wob_r[j]) * 0.09f, sv = (wz - fg_dz[j][i] + wob_c[i]) * 0.09f;   // el dibujo de la niebla se empuja hacia los lados
+            float n1 = fog_noise(su + o1u, sv + o1v), n2 = fog_noise(su * 2.3f + o2u + 17.0f, sv * 2.3f + o2v + 9.0f);
+            float d = 0.62f * n1 + 0.38f * n2;
+            d = clampf((d - 0.34f) * (1.0f / 0.34f), 0.0f, 1.0f); d = d * d * (3.0f - 2.0f * d);     // zonas ralas y zonas densas
+            d *= 1.0f + fg_rim[j][i];
+            float hole = clampf((dist - 0.9f) * (1.0f / 2.0f), 0.0f, 1.0f);                  // nunca tapa la camara
+            float a = 62.0f * d * (1.0f - cl) * ed * hole * (spec_day ? 0.8f : 1.0f);
+            if (a < 1.5f) continue;
+            float wy = fy + 0.28f + 0.30f * d * (1.0f - cl);                                 // donde es densa sube un poco: no es un plano liso
+            float cy0 = wy - cam_y, cz0 = ddx * fx + ddz * fz, cxv = ddx * rx + ddz * rz;
+            float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
+            if (czv < 0.35f) continue;
+            { float qx = cxv * cam_rc - cyv * cam_rs; cyv = cxv * cam_rs + cyv * cam_rc; cxv = qx; }
+            vsx[j][i] = W * 0.5f + cxv / czv * FOCAL; vsy[j][i] = H * 0.5f - cyv / czv * FOCAL; vcz[j][i] = czv; va[j][i] = a;
+            { int zi = (int)(16777000.0f * (NEAR_Z / czv)); vz[j][i] = zi < 1 ? 1 : (zi > 16777215 ? 16777215 : zi); }
+            float cr, cg, cb;                                                                // luz: ambiente + linterna + fogatas / postes
+            if (spec_day) { cr = 235.0f; cg = 240.0f; cb = 248.0f; }
+            else {
+                float amb = 0.10f;
+                if (flash_on) { float att = 1.0f - sqrtf(dist * dist + cy0 * cy0) / amb_r; if (att > 0.0f) amb += att * att * 0.9f; }
+                float lr = 0.0f, lg = 0.0f, lb = 0.0f;
+                for (int k = 0; k < fire_n; k++) {
+                    float ex = wx - fire_l[k][0], ey = wy - fire_l[k][1], ez = wz - fire_l[k][2], q2 = ex * ex + ey * ey + ez * ez, R_ = fire_l[k][7];
+                    if (q2 >= R_ * R_) continue;
+                    float at = 1.0f - sqrtf(q2) / R_; at = at * at * fire_l[k][3] * 0.55f;
+                    lr += at * fire_l[k][4]; lg += at * fire_l[k][5]; lb += at * fire_l[k][6];
+                }
+                cr = 150.0f * amb + 255.0f * lr; cg = 165.0f * amb + 255.0f * lg; cb = 185.0f * amb + 255.0f * lb;
+            }
+            vr[j][i] = clampf(cr, 0.0f, 255.0f); vg[j][i] = clampf(cg, 0.0f, 255.0f); vb[j][i] = clampf(cb, 0.0f, 255.0f);
+        }
+    for (int j = 0; j < FG_N - 1; j++)
+        for (int i = 0; i < FG_N - 1; i++) {
+            if (vcz[j][i] < 0.0f || vcz[j][i + 1] < 0.0f || vcz[j + 1][i] < 0.0f || vcz[j + 1][i + 1] < 0.0f) continue;
+            float xa = vsx[j][i], xb = vsx[j][i + 1], xc = vsx[j + 1][i + 1], xd = vsx[j + 1][i];
+            float ya = vsy[j][i], yb = vsy[j][i + 1], yc = vsy[j + 1][i + 1], yd = vsy[j + 1][i];
+            if ((xa < -40.0f && xb < -40.0f && xc < -40.0f && xd < -40.0f) || (xa > W + 40.0f && xb > W + 40.0f && xc > W + 40.0f && xd > W + 40.0f)) continue;
+            if ((ya < -40.0f && yb < -40.0f && yc < -40.0f && yd < -40.0f) || (ya > H + 40.0f && yb > H + 40.0f && yc > H + 40.0f && yd > H + 40.0f)) continue;
+            if (xa < -900.0f || xa > W + 900.0f || xb < -900.0f || xb > W + 900.0f || xc < -900.0f || xc > W + 900.0f || xd < -900.0f || xd > W + 900.0f) continue;
+            if (ya < -900.0f || ya > H + 900.0f || yb < -900.0f || yb > H + 900.0f || yc < -900.0f || yc > H + 900.0f || yd < -900.0f || yd > H + 900.0f) continue;
+            u64 ca = GS_SETREG_RGBAQ((int)vr[j][i], (int)vg[j][i], (int)vb[j][i], ba((int)va[j][i]), 0x00);
+            u64 cb_ = GS_SETREG_RGBAQ((int)vr[j][i + 1], (int)vg[j][i + 1], (int)vb[j][i + 1], ba((int)va[j][i + 1]), 0x00);
+            u64 cc = GS_SETREG_RGBAQ((int)vr[j + 1][i + 1], (int)vg[j + 1][i + 1], (int)vb[j + 1][i + 1], ba((int)va[j + 1][i + 1]), 0x00);
+            u64 cd = GS_SETREG_RGBAQ((int)vr[j + 1][i], (int)vg[j + 1][i], (int)vb[j + 1][i], ba((int)va[j + 1][i]), 0x00);
+            gsKit_prim_triangle_gouraud_3d(gsGlobal, xa, ya, vz[j][i], xb, yb, vz[j][i + 1], xc, yc, vz[j + 1][i + 1], ca, cb_, cc);
+            gsKit_prim_triangle_gouraud_3d(gsGlobal, xa, ya, vz[j][i], xc, yc, vz[j + 1][i + 1], xd, yd, vz[j + 1][i], ca, cc, cd);
+        }
 }
 
 static void draw_glow(float wx, float wy, float wz, float rad, int r, int g, int b, int ac)
@@ -99945,7 +99960,7 @@ static void menu_frame(u32 newp, float lv, int frame)
         else if (d != 0) {
             if (*sel == 0) gfx = (gfx + d + 3) % 3;
             else if (*sel == 4) { if (who_p2()) cursor_on2 = !cursor_on2; else cursor_on = !cursor_on; }
-            else if (*sel == 7) fog_lv = (fog_lv + d + 4) % 4;                  // NIEBLA: NO / LIGERA / NORMAL / DENSA
+            else if (*sel == 7) fog_lv = (fog_lv + d + 3) % 3;                  // NIEBLA: NO / PRUEBA / COMPLETA
             else if (*sel == 2) {                                              // RENDER: llega hasta el tope que aguantan los 50 FPS
                 rd_lv += d;
                 if (rd_lv > rd_max) rd_lv = ok ? 1 : rd_max;
@@ -100209,7 +100224,7 @@ static void menu_frame(u32 newp, float lv, int frame)
     } else if (screen == SC_OPT) {
         draw_text_c(40.0f, "OPCIONES", 5, sel_c);
         static const char *gq[3] = { "BAJO", "MEDIO", "ALTO" };
-        static const char *fgn[4] = { "NO", "LIGERA", "NORMAL", "DENSA" };
+        static const char *fgn[3] = { "NO", "PRUEBA", "COMPLETA" };
         for (int i = 0; i < 9; i++) {
             const char *name = "";
             char val[12]; val[0] = '\0';
