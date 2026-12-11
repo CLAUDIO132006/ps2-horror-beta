@@ -6061,6 +6061,8 @@ static int creature_sel;        // 0 = MONSTRUO, 1 = ACECHADOR, 2 = AMBOS
 enum { SK_WALK, SK_PEEK, SK_CHASE, SK_SCARE };      // SK_SCARE: susto de puerta (se asoma de lado y se esconde en la pared; no mata)
 static int   stk_mode, stk_kind, stk_side, stk_have, stk_n;     // kind: 0 arbol, 1 esquina de pared; side: hacia que lado se asoma
 static int js_t;                       // cuadros del jumpscare (se usa tambien al dibujar al acechador)
+static int js_ta;                      // cuadros que dura el giro si te agarra por la espalda (0 = te ve de frente)
+static float js_yaw0, js_p0;           // hacia donde mirabas al ser agarrado
 static int stk_back, stk_mv;             // stk_back: el siguiente escondite esta a tu espalda; stk_mv: se esta recolocando tras el arbol
 static float stk_unseen;                 // segundos sin que lo hayas mirado
 static int stk_tgt = -1; static unsigned int stk_visited;   // busqueda: estructura a la que va / cuales ya reviso
@@ -7877,10 +7879,27 @@ static void draw_cabin(float t)
     (void)glassc;
 }
 
+static void sm_letters(float t)     // letras de neon de SUPER MARKET (se usa tambien de lejos y de noche)
+{
+    static const float pink[3] = { 255.f, 60.f, 170.f }, cyan[3] = { 60.f, 230.f, 255.f };
+    static const char txt[13] = "SUPER MARKET";
+    for (int i = 0; i < 12; i++) {
+        if (txt[i] == ' ') continue;
+        float e = 1.0f;
+        if (i == 3 && sinf(t * 23.0f) + sinf(t * 7.3f) > 1.55f) e = 0.12f;
+        if (i == 11 && sinf(t * 17.0f + 1.0f) + sinf(t * 5.1f) > 1.6f) e = 0.12f;
+        float lcx = 234.0f - ((float)i - 5.5f) * 0.95f;
+        neon_letter(txt[i], lcx, 3.78f, i < 5 ? pink : cyan, e, 292.0f + 0.7f, 0.7f, 0.9f, 0.11f);
+    }
+}
 static void draw_supermarket(float t)
 {
     if (cur_layer != 0 && !climbing) return;
-    if (!in_view(234.0f, 288.0f, 15.0f, fminf(draw_lim, (gfx_pd[gfx] * rd_k)))) return;
+    if (!in_view(234.0f, 288.0f, 15.0f, fminf(draw_lim, (gfx_pd[gfx] * rd_k)))) {
+        // de noche el alcance de la luz es corto: el edificio se omite, pero el letrero de neon brilla y se ve desde lejos
+        if (pz > 291.8f && in_view(234.0f, 288.0f, 15.0f, gfx_maxd[gfx] * rd_k)) sm_letters(t);
+        return;
+    }
     static const float dark[3] = { 22.f, 22.f, 30.f }, pink[3] = { 255.f, 60.f, 170.f }, cyan[3] = { 60.f, 230.f, 255.f };
     static const float stone[3] = { 205.f, 205.f, 210.f }, glass[3] = { 140.f, 190.f, 215.f }, frame[3] = { 40.f, 40.f, 46.f };
     static const float red[3] = { 200.f, 40.f, 44.f }, white[3] = { 235.f, 235.f, 238.f }, green[3] = { 70.f, 255.f, 130.f };
@@ -7915,15 +7934,7 @@ static void draw_supermarket(float t)
     box_rot(228.1f, zf + 0.5f, 0, 0, 0, 0.1f, 0.06f, WH, 5.2f, pink, 1.0f);
     box_rot(239.9f, zf + 0.5f, 0, 0, 0, 0.1f, 0.06f, WH, 5.2f, pink, 1.0f);
     // letras de neon: "SUPER MARKET" (la E de SUPER y la K parpadean)
-    static const char txt[13] = "SUPER MARKET";
-    for (int i = 0; i < 12; i++) {
-        if (txt[i] == ' ') continue;
-        float e = 1.0f;
-        if (i == 3 && sinf(t * 23.0f) + sinf(t * 7.3f) > 1.55f) e = 0.12f;
-        if (i == 11 && sinf(t * 17.0f + 1.0f) + sinf(t * 5.1f) > 1.6f) e = 0.12f;
-        float lcx = 234.0f - ((float)i - 5.5f) * 0.95f;
-        neon_letter(txt[i], lcx, 3.78f, i < 5 ? pink : cyan, e, zf + 0.7f, 0.7f, 0.9f, 0.11f);       // y encima de la oscuridad
-    }
+    sm_letters(t);
     // toldo rayado sobre la puerta, con dos postes
     // (rayas hechas con planos sueltos arriba y abajo, sin caras que coincidan con la pared ni con la vecina: antes parpadeaban al moverte)
     for (int i = 0; i < 10; i++) {
@@ -9712,7 +9723,8 @@ static void draw_stalker(void)
     float Rp[9], Rr[9], Rt[9];
     const int scare = (state == 1);
     const float cr = (scare ? 0.0f : mon_runf * mm);         // intensidad de la carrera de caza (0 = camina)
-    const float g1 = scare ? clampf((float)js_t / 14.0f, 0.0f, 1.0f) : 0.0f, g2 = scare ? clampf((float)(js_t - 14) / 12.0f, 0.0f, 1.0f) : 0.0f, g3 = scare ? clampf((float)(js_t - 26) / 8.0f, 0.0f, 1.0f) : 0.0f;
+    const float jt_ = scare ? fmaxf(0.0f, (float)js_t - 0.5f * (float)js_ta) * 0.4f : 0.0f;               // reloj lento del susto: los brazos se mueven con calma
+    const float g1 = scare ? clampf(jt_ / 14.0f, 0.0f, 1.0f) : 0.0f, g2 = scare ? clampf((jt_ - 14.0f) / 12.0f, 0.0f, 1.0f) : 0.0f, g3 = scare ? clampf((jt_ - 26.0f) / 8.0f, 0.0f, 1.0f) : 0.0f;
     float pit = 0.10f + 0.58f * cr + 0.30f * g3;                 // encorvado hacia adelante, casi a cuatro patas
     rot_pitch(Rp, pit); rot_roll(Rr, side * (stk_kind == 1 ? 0.62f : 0.50f) * lean + 0.16f * cr * sinf(ph * 0.5f));            // el tronco se bambolea de lado a lado al correr
     for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) Rt[i * 3 + j] = Rr[i * 3] * Rp[j] + Rr[i * 3 + 1] * Rp[3 + j] + Rr[i * 3 + 2] * Rp[6 + j];
@@ -94528,10 +94540,16 @@ static void audio_update(void)
         }
         dm_gl[o] = g * gl; dm_gr[o] = g * gr;
     }
+    for (int id = 5; id <= 6; id++) {                          // la misma musica sonando varias veces: solo se oye UNA (la del bailarin mas cercano), las demas se silencian
+        int best = -1; float bg = -1.0f;
+        for (int o = 0; o < MAXP; o++) if (dm_pos[o] >= 0.0f && P[o].dance_id == id) { float gg = dm_gl[o] + dm_gr[o]; if (gg > bg) { bg = gg; best = o; } }
+        for (int o = 0; o < MAXP; o++) if (o != best && dm_pos[o] >= 0.0f && P[o].dance_id == id) { dm_gl[o] = 0.0f; dm_gr[o] = 0.0f; }
+    }
     for (int i = 0; i < n; i++) {
         float acc = 0.0f, accL = 0.0f, accR = 0.0f;
         for (int o = 0; o < MAXP; o++) {                       // baile SEE TINH
             if (dm_pos[o] < 0.0f) continue;
+            if (dm_gl[o] == 0.0f && dm_gr[o] == 0.0f) { dm_pos[o] += 0.5f; continue; }        // silenciado: solo avanza, no se mezcla
             int ip = (int)dm_pos[o], tn = (P[o].dance_id == 6) ? N_DM2 : N_DM;
             const short *tb = (P[o].dance_id == 6) ? b_dm2 : b_dm;
             if (ip >= tn - 1) continue;
@@ -94704,41 +94722,38 @@ static void js_begin(void)
     float dx = sx_ - px, dz = sz_ - pz, len = sqrtf(dx * dx + dz * dz);
     if (len < 0.01f) { dx = 0.0f; dz = 1.0f; len = 1.0f; }
     js_dx = dx / len; js_dz = dz / len; js_yaw = atan2f(js_dx, js_dz);
+    js_yaw0 = yaw; js_p0 = pitch;
+    js_ta = (sinf(yaw) * js_dx + cosf(yaw) * js_dz < 0.35f) ? 54 : 0;          // si te agarra por la espalda, primero te gira con la mano
     state = 1; state_timer = 150; js_t = 0;
     climbing = 0; crouched = 0; crouch_f = 0.0f; jump_h = 0.0f; jump_vy = 0.0f;
     js_victim = pl_cur; dth_who = pl_cur; map_open = 0; code_door = -1;
-    yaw = js_yaw; flash_on = 1; uv_on = 0; emoji_open = 0; dance_open = 0; hide_id = -1;
-    if (!net_online || pl_cur == net_local) sfx_play(SFX_SCREAM, 1.0f);      // el grito lo oye solo el atrapado (online)
+    flash_on = 1; uv_on = 0; emoji_open = 0; dance_open = 0; hide_id = -1;
 }
 
-// El monstruo salta hacia tu cara, la camara tiembla y la pantalla parpadea
+// Estilo FNAF 4: nada de movimientos locos. Si te agarra por la espalda te gira despacio con la mano; luego acerca la cara lentamente y grita
 static void js_update(void)
 {
     js_t++;
-    if (js_t == 40 && num_players >= 2 && (!net_online || net_local != js_victim)) sfx_play3(SFX_PDOWN, 1.0f, px, pz, cur_layer, 60.0f);      // el cuerpo cae: lo oyen los demas
-    float e = js_t / 7.0f;
-    if (e > 1.0f) e = 1.0f;
-    e *= e;
-    float d = 3.6f + (1.45f - 3.6f) * e;                 // embestida
-    if (STK_ON()) {                                      // acechador: se acerca con los brazos extendidos, te agarra y te mete la cara
-        float t1 = clampf((float)js_t / 14.0f, 0.0f, 1.0f), t2 = clampf((float)(js_t - 14) / 12.0f, 0.0f, 1.0f), t3 = clampf((float)(js_t - 26) / 8.0f, 0.0f, 1.0f);
-        d = 2.5f + (1.7f - 2.5f) * t1 * t1;
-        d += (1.4f - 1.7f) * t2 + (1.2f - 1.4f) * t3;
-        d *= STK_K;
-    }
+    const int ta = js_ta;
+    if (js_t == 1 && ta) sfx_play(SFX_PDOWN, 0.7f);                                       // la mano en el hombro
+    if (js_t == ta + 28 && (!net_online || pl_cur == net_local)) sfx_play(SFX_SCREAM, 1.0f);   // el grito llega cuando ya tienes la cara encima (online: solo lo oye el atrapado)
+    if (js_t == 40 + ta && num_players >= 2 && (!net_online || net_local != js_victim)) sfx_play3(SFX_PDOWN, 1.0f, px, pz, cur_layer, 60.0f);      // el cuerpo cae: lo oyen los demas
+    float tu = ta ? clampf((float)js_t / (float)ta, 0.0f, 1.0f) : 1.0f;
+    tu = tu * tu * (3.0f - 2.0f * tu);                                                   // el giro arranca y termina suave
+    const float L = ta ? 50.0f : 66.0f;
+    float tl = clampf((float)(js_t - ta) / L, 0.0f, 1.0f);
+    tl = tl * tl * (3.0f - 2.0f * tl);
+    const float ds = ta ? 1.35f : 3.2f, de = 1.25f;
+    float d = (ds + (de - ds) * tl);
+    if (STK_ON()) d *= STK_K;
     sx_ = px + js_dx * d; sz_ = pz + js_dz * d;
     mlayer = cur_layer; mon_y = cur_layer ? SEWER_Y : 0.0f;
     amb_r = 60.0f; light_flick = 1.0f;
-    if (STK_ON()) {                                      // sin temblor de camara salvo un golpe corto cuando te agarra
-        mon_spd = 0.0f; mon_runf = 0.0f;
-        float hit = (js_t >= 26 && js_t < 32) ? 0.012f : 0.0f;
-        yaw = js_yaw + js_rand() * hit; pitch = atan2f(1.72f * STK_K - cam_y, d) + js_rand() * hit;
-        return;
-    }
-    mon_spd = 3.5f; mon_runf = 1.0f; mon_phase += 0.9f;  // brazos y piernas frenéticos
-    float sh = (js_t < 8) ? 0.01f : 0.045f;
-    yaw = js_yaw + js_rand() * sh;
-    pitch = atan2f(0.32f, d - 0.75f) + js_rand() * sh;   // mira hacia su cara
+    mon_spd = 0.0f; mon_runf = 0.0f; mon_phase += STK_ON() ? 0.0f : 0.10f;               // casi inmovil, solo respira
+    float jolt = (js_t > ta + 28 && js_t < ta + 36) ? 0.010f : 0.0f;                     // un golpecito corto al gritar, nada mas
+    float pt = STK_ON() ? atan2f(1.72f * STK_K - cam_y, d) : atan2f(0.32f, d - 0.75f);
+    yaw = js_yaw0 + wrap_pi(js_yaw - js_yaw0) * tu + 0.004f * sinf((float)js_t * 0.12f) + js_rand() * jolt;
+    pitch = js_p0 + (pt - js_p0) * tu + 0.003f * sinf((float)js_t * 0.09f) + js_rand() * jolt;
 }
 
 // Suelta la llave que lleva (al caer)
@@ -97442,21 +97457,8 @@ static void render_game_inner(float t, int moving, int near_ladder, int notes)
     for (int i_ = 0; i_ < 6; i_++) { prof_tri[i_] = 0; prof_mk[i_] = 0; } prof_cat = 0;
     occ_last_pl = pl_cur; occ_px_ = px; occ_pz_ = pz; occ_cy_ = cam_y;
         if (state == 1) {                                  // JUMPSCARE
-            u64 bgc = (js_t < 4) ? GS_SETREG_RGBAQ(255, 255, 255, 0x80, 0)
-                    : ((js_t >= 7 && js_t < 100 && (js_t % 9) == 0) ? GS_SETREG_RGBAQ(70, 0, 0, 0x80, 0) : BLACK);
-            gsKit_clear(gsGlobal, bgc);
-            if (js_t < 100 && js_show(js_t)) {
-                const float f0 = FOCAL, rc0 = cam_rc, rs0 = cam_rs, cp0 = cpitch, sp0 = spitch;
-                float kk = (float)js_t, punch = js_t >= 7 ? expf(-(kk - 7.0f) * 0.22f) : 0.0f;
-                float fall = clampf((kk - 60.0f) / 36.0f, 0.0f, 1.0f); fall = fall * fall * (3.0f - 2.0f * fall);
-                float ra = 0.16f * sinf(kk * 0.85f) * (1.0f - fall) * clampf(kk / 8.0f, 0.0f, 1.0f) + 1.25f * fall;       // se tambalea y luego cae de lado
-                float pp = atan2f(sp0, cp0) * (1.0f - fall) + (-0.55f) * fall;
-                FOCAL = f0 * (1.0f + 0.45f * punch + 0.0020f * kk);                                                       // golpe de zoom al impacto y acercamiento lento
-                cam_rc = cosf(ra); cam_rs = sinf(ra); cpitch = cosf(pp); spitch = sinf(pp);
-                draw_monster(t);
-                FOCAL = f0; cam_rc = rc0; cam_rs = rs0; cpitch = cp0; spitch = sp0;
-            }
-            js_fx();
+            gsKit_clear(gsGlobal, BLACK);
+            if (js_t < js_ta + 92) draw_monster(t);                // luego corte a negro, como FNAF
         }
         else if (state == 2 && end_alt) {                  // FINAL SECRETO: la luz del Santo Grial
             int a = 900 - state_timer; if (a > 180) a = 180;
@@ -100403,23 +100405,63 @@ static void flag_disc(float cx, float cy, float rad, int r, int g, int b)
 {
     for (float dy = -rad; dy < rad; dy += 1.0f) { float hw = sqrtf(rad * rad - dy * dy); ui_rect(cx - hw, cy + dy, cx + hw, cy + dy + 1.0f, r, g, b, 128); }
 }
-static void draw_flag(int k, float x, float y, float w, float h)          // 0 Mexico, 1 Brasil, 2 Estados Unidos
+static float fl_clk;                                                       // reloj de las banderas ondeando
+static void flag_ws(float u, float h, float *off, float *sh)               // onda: 0 junto al asta, crece hacia la orilla libre
 {
-    if (k == 0) {
-        flag_rc(x, y, w / 3.0f, h, 0, 104, 71); flag_rc(x + w / 3.0f, y, w / 3.0f, h, 240, 240, 236); flag_rc(x + w * 2.0f / 3.0f, y, w / 3.0f, h, 206, 17, 38);
-        flag_disc(x + w * 0.5f, y + h * 0.5f, h * 0.17f, 150, 108, 52);                                         // escudo simplificado: aguila sobre el nopal
-        flag_disc(x + w * 0.5f, y + h * 0.5f + h * 0.05f, h * 0.10f, 70, 120, 56);
-        flag_rc(x + w * 0.5f - h * 0.15f, y + h * 0.5f + h * 0.17f, h * 0.30f, 2.0f, 70, 120, 56);
-    } else if (k == 1) {
-        flag_rc(x, y, w, h, 0, 155, 58);
-        float cx = x + w * 0.5f, cy = y + h * 0.5f, hw = w * 0.44f, hh = h * 0.42f;
-        for (float dy = -hh; dy < hh; dy += 1.0f) { float f = 1.0f - fabsf(dy) / hh; ui_rect(cx - hw * f, cy + dy, cx + hw * f, cy + dy + 1.0f, 254, 223, 0, 128); }
-        flag_disc(cx, cy, h * 0.25f, 0, 39, 118);
-        flag_rc(cx - h * 0.24f, cy - 1.0f, h * 0.48f, 3.0f, 240, 240, 240);                                      // la banda blanca
-    } else {
-        for (int i = 0; i < 13; i++) flag_rc(x, y + h * (float)i / 13.0f, w, h / 13.0f + 0.6f, (i & 1) ? 245 : 190, (i & 1) ? 245 : 30, (i & 1) ? 245 : 50);
-        flag_rc(x, y, w * 0.42f, h * 7.0f / 13.0f, 50, 60, 110);
-        for (int r = 0; r < 4; r++) for (int c = 0; c < 5; c++) flag_rc(x + w * 0.42f * ((float)c + 0.6f) / 5.4f, y + h * 7.0f / 13.0f * ((float)r + 0.6f) / 4.4f, 2.0f, 2.0f, 255, 255, 255);
+    const float ph = u * 6.5f - fl_clk * 4.6f;
+    const float k = 0.25f + 0.75f * u;
+    *off = h * 0.07f * k * sinf(ph) + h * 0.012f * u * sinf(u * 14.0f - fl_clk * 7.0f);
+    *sh = 1.0f + 0.22f * k * cosf(ph);
+}
+static void flag_sr(float x0, float x1, float ya, float yb, float sh, int r, int g, int b)   // una tira de la bandera con su brillo
+{
+    int rr = (int)((float)r * sh), gg = (int)((float)g * sh), bb = (int)((float)b * sh);
+    if (rr > 255) rr = 255; if (gg > 255) gg = 255; if (bb > 255) bb = 255;
+    if (rr < 0) rr = 0; if (gg < 0) gg = 0; if (bb < 0) bb = 0;
+    ui_rect(x0, ya, x1, yb, rr, gg, bb, 128);
+}
+static void draw_flag(int k, float x, float y, float w, float h)          // 0 Mexico, 1 Brasil, 2 Estados Unidos (ondeando, en tiras verticales)
+{
+    { static int fl_n; if (k == 0) fl_n++; fl_clk = (float)fl_n * (1.0f / 60.0f); }
+    const float SW = 4.0f;
+    const float cxm = x + w * 0.5f, cym = h * 0.5f;
+    for (float sx = x; sx < x + w - 0.01f; sx += SW) {
+        float ex = fminf(sx + SW, x + w), xm = (sx + ex) * 0.5f, off, sh;
+        flag_ws((xm - x) / w, h, &off, &sh);
+        const float xe = (ex < x + w - 0.01f) ? ex + 0.6f : ex, y0 = y + off, dx = xm - cxm;
+        if (k == 0) {
+            if (xm < x + w / 3.0f) flag_sr(sx, xe, y0, y0 + h, sh, 0, 104, 71);
+            else if (xm < x + w * 2.0f / 3.0f) flag_sr(sx, xe, y0, y0 + h, sh, 240, 240, 236);
+            else flag_sr(sx, xe, y0, y0 + h, sh, 206, 17, 38);
+            {   float r1 = h * 0.17f, r2 = h * 0.10f;                                   // escudo simplificado: aguila sobre el nopal
+                if (fabsf(dx) < r1) { float q = sqrtf(r1 * r1 - dx * dx); flag_sr(sx, xe, y0 + cym - q, y0 + cym + q, sh, 150, 108, 52); }
+                if (fabsf(dx) < r2) { float q = sqrtf(r2 * r2 - dx * dx); flag_sr(sx, xe, y0 + cym + h * 0.05f - q, y0 + cym + h * 0.05f + q, sh, 70, 120, 56); }
+                if (fabsf(dx) < h * 0.15f) flag_sr(sx, xe, y0 + cym + h * 0.17f, y0 + cym + h * 0.17f + 2.0f, sh, 70, 120, 56);
+            }
+        } else if (k == 1) {
+            flag_sr(sx, xe, y0, y0 + h, sh, 0, 155, 58);
+            {   float hw = w * 0.44f, hh = h * 0.42f, f = 1.0f - fabsf(dx) / hw;           // rombo amarillo
+                if (f > 0.0f) flag_sr(sx, xe, y0 + cym - hh * f, y0 + cym + hh * f, sh, 254, 223, 0);
+                float rd = h * 0.25f;                                                        // circulo azul y su banda
+                if (fabsf(dx) < rd) {
+                    float q = sqrtf(rd * rd - dx * dx);
+                    flag_sr(sx, xe, y0 + cym - q, y0 + cym + q, sh, 0, 39, 118);
+                    float by = y0 + cym - 1.0f + (dx * dx) / (rd * rd) * h * 0.05f - h * 0.03f;
+                    if (fabsf(dx) < h * 0.24f) flag_sr(sx, xe, by, by + 3.0f, sh, 240, 240, 240);
+                }
+            }
+        } else {
+            flag_sr(sx, xe, y0, y0 + h, sh, 245, 245, 245);                                  // fondo blanco y 7 franjas rojas
+            for (int i = 0; i < 13; i += 2) flag_sr(sx, xe, y0 + h * (float)i / 13.0f, y0 + h * (float)(i + 1) / 13.0f + 0.6f, sh, 190, 30, 50);
+            if (xm < x + w * 0.42f) flag_sr(sx, xe, y0, y0 + h * 7.0f / 13.0f, sh, 50, 60, 110);
+        }
+    }
+    if (k == 2) {                                                                            // estrellas (siguen la onda)
+        for (int r = 0; r < 4; r++) for (int c = 0; c < 5; c++) {
+            float sxp = x + w * 0.42f * ((float)c + 0.6f) / 5.4f, off, sh;
+            flag_ws((sxp - x) / w, h, &off, &sh);
+            flag_sr(sxp, sxp + 2.0f, y + off + h * 7.0f / 13.0f * ((float)r + 0.6f) / 4.4f, y + off + h * 7.0f / 13.0f * ((float)r + 0.6f) / 4.4f + 2.0f, sh, 255, 255, 255);
+        }
     }
 }
 static void draw_social_icon(int kind, float x, float y, float sz, int al)   // los logos reales de Discord y YouTube; al = brillo (128 = pleno)
@@ -101347,7 +101389,14 @@ static int ui_input(u32 newp)
         if (newp & PAD_UP)    { if (r > 0) r--; }
         if (newp & PAD_DOWN)  { if (r < 5) r++; }
         dance_sel = r * 5 + c;
-        if (newp & PAD_CROSS) { if (dance_sel < N_DANCES) { dance_id = dance_sel; dance_t = 0.0f; sfx_play(SFX_POP, 0.9f); } dance_open = 0; }   // el baile en si se anima en el siguiente paso
+        if (newp & PAD_CROSS) {
+            if (dance_sel < N_DANCES) {
+                dance_id = dance_sel; dance_t = 0.0f; sfx_play(SFX_POP, 0.9f);
+                for (int o = 0; o < num_players && o < MAXP; o++)             // si otro ya baila lo mismo, te unes a su compas: mismo cuadro del baile (y la misma musica)
+                    if (o != pl_cur && P[o].dance_id == dance_id && !P[o].climbing && P[o].dance_t > dance_t) dance_t = P[o].dance_t;
+            }
+            dance_open = 0;
+        }   // el baile en si se anima en el siguiente paso
         else if (newp & (PAD_CIRCLE | PAD_TRIANGLE | PAD_SQUARE)) dance_open = 0;
         return 1;
     }
