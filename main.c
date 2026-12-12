@@ -4624,10 +4624,10 @@ static const Prop props[NPROP] = {
   {324.000f,302.000f,0.000f,7.900f,2.000f,3.200f,3.400f,120,85,50,0,0,0.000f},
   {320.000f,301.400f,0.000f,1.600f,1.200f,3.400f,4.000f,185,150,60,0,0,0.000f},
   {328.000f,301.400f,0.000f,1.500f,1.100f,3.400f,4.000f,185,150,60,0,0,0.000f},
-  {320.000f,318.000f,0.000f,1.700f,0.900f,0.300f,1.300f,150,40,35,0,0,0.000f},
-  {320.000f,318.000f,0.000f,0.800f,0.700f,1.300f,2.000f,130,35,30,0,0,0.000f},
-  {319.000f,319.200f,0.000f,0.500f,0.100f,0.000f,1.200f,30,30,34,0,0,0.000f},
-  {321.600f,319.200f,0.000f,0.500f,0.100f,0.000f,1.200f,30,30,34,0,0,0.000f},
+  {-100.000f,-100.000f,0.000f,0.010f,0.010f,0.000f,0.010f,0,0,0,0,0,0.000f},      /* (antes aqui estaba el carro del granero: quitado) */
+  {-100.000f,-100.000f,0.000f,0.010f,0.010f,0.000f,0.010f,0,0,0,0,0,0.000f},
+  {-100.000f,-100.000f,0.000f,0.010f,0.010f,0.000f,0.010f,0,0,0,0,0,0.000f},
+  {-100.000f,-100.000f,0.000f,0.010f,0.010f,0.000f,0.010f,0,0,0,0,0,0.000f},
   {328.000f,321.000f,0.000f,0.250f,0.250f,0.000f,1.000f,200,150,60,0,0,0.700f},
   {342.000f,310.000f,0.000f,1.400f,1.400f,0.000f,9.000f,150,150,155,0,0,0.000f},
   {342.000f,310.000f,0.000f,1.900f,1.900f,9.000f,11.200f,100,60,55,3,0,0.000f},
@@ -5003,9 +5003,9 @@ static const Col colliders[NCOL] = {
   {332.000f,302.000f,0.000f,0.900f,0.450f,0},
   {331.000f,302.000f,0.000f,0.900f,0.450f,0},
   {317.000f,305.000f,0.000f,0.900f,0.450f,0},
-  {320.000f,318.000f,0.000f,1.700f,0.900f,0},
-  {319.000f,319.200f,0.000f,0.500f,0.100f,0},
-  {321.600f,319.200f,0.000f,0.500f,0.100f,0},
+  {323.838f,311.475f,0.300f,1.400f,1.100f,0},      /* tractor: parte trasera (ruedas grandes y cabina) */
+  {324.384f,313.242f,0.300f,0.750f,1.000f,0},      /* tractor: cofre y ruedas delanteras */
+  {-100.000f,-100.000f,0.000f,0.010f,0.010f,0},
   {328.000f,321.000f,0.000f,0.250f,0.250f,0},
   {342.000f,310.000f,0.000f,1.400f,1.400f,0},
   {236.000f,104.000f,0.000f,0.800f,0.550f,1},
@@ -5312,6 +5312,8 @@ static float mon_phase, mon_spd, mon_runf;           // animacion del monstruo
 static float mon_face, mon_lx, mon_lz, mon_look_t, mon_wpx, mon_wpz;   // hacia donde mira / ultimo sitio donde te vio u oyo / tiempo mirando alrededor / punto de patrulla
 static int   mon_seen, mon_ll, mon_has, mon_wp_ok, mon_wp_n, mon_last_chase;   // te ve ahora / capa del ultimo sitio / recuerda donde estabas / patrulla
 static int uvc_aim;      // le estan apuntando con la UV (suena la carga)
+static float mon_clm, mon_clm_ph, mon_emerge, mon_em_nx, mon_em_nz;   // escalera: avance 0..1 (>0 = trepando) / fase de las manos y pies / salida de un hueco de la pared (segundos) / hacia donde sale
+static int mon_clm_dir;                                               // 1 = baja a la alcantarilla, 0 = sube
 static float mon_uv_t, mon_blind_t, mon_cover, mon_blind_yaw;   // luz UV: segundos apuntandole / segundos que le quedan ciego / manos en los ojos (0..1) / hacia donde mira
 static float crouch_f;                 // 0 de pie .. 1 agachado
 static float walk_ph, walk_amp, step_imp;   // caminata: fase (pi = un paso), intensidad 0..1, golpe de la pisada
@@ -8955,6 +8957,54 @@ static void draw_shelter(float t)
     }
 }
 
+// ---------------- Tractor (en medio del granero): azul con ruedas crema, cabina y cofre; todo con cajas (estilo de bajo poligono) ----------------
+static void tr_wheel(float cx, float cz, float a, float lx, float lz, float R, float th, const float *tire, const float *hub)
+{
+    box_rot(cx, cz, a, lx, lz, th, R, R * 0.62f, R * 1.38f, tire, 0.0f);          // octagono con 3 cajas
+    box_rot(cx, cz, a, lx, lz, th, R * 0.70f, R * 0.30f, R * 1.70f, tire, 0.0f);
+    box_rot(cx, cz, a, lx, lz, th, R * 0.38f, 0.0f, R * 2.0f, tire, 0.0f);
+    float so = (lx > 0.0f) ? th + 0.02f : -(th + 0.02f);
+    box_rot(cx, cz, a, lx + so, lz, 0.02f + th * 0.1f, R * 0.40f, R * 0.60f, R * 1.40f, hub, 0.0f);   // tapa del eje
+}
+static void draw_tractor(float cx, float cz, float a)
+{
+    static const float body[3] = { 46.f, 112.f, 168.f }, bodyD[3] = { 32.f, 84.f, 132.f }, tire[3] = { 28.f, 28.f, 30.f }, hub[3] = { 232.f, 222.f, 180.f };
+    static const float dark[3] = { 34.f, 34.f, 38.f }, glass[3] = { 150.f, 190.f, 210.f }, seat[3] = { 60.f, 44.f, 34.f }, lamp[3] = { 255.f, 236.f, 160.f }, steel[3] = { 120.f, 122.f, 128.f };
+#define TB(lx, lz, hx, hz, y0, y1, col, em) box_rot(cx, cz, a, (lx), (lz), (hx), (hz), (y0), (y1), (col), (em))
+    tr_wheel(cx, cz, a, -1.12f, -0.75f, 0.78f, 0.22f, tire, hub);                // ruedas traseras grandes
+    tr_wheel(cx, cz, a,  1.12f, -0.75f, 0.78f, 0.22f, tire, hub);
+    tr_wheel(cx, cz, a, -0.80f,  1.55f, 0.42f, 0.14f, tire, hub);                // ruedas delanteras chicas
+    tr_wheel(cx, cz, a,  0.80f,  1.55f, 0.42f, 0.14f, tire, hub);
+    TB(0.0f, -0.75f, 1.05f, 0.09f, 0.70f, 0.88f, dark, 0.0f);                     // ejes
+    TB(0.0f, 1.55f, 0.80f, 0.07f, 0.36f, 0.50f, dark, 0.0f);
+    TB(0.0f, 0.30f, 0.50f, 1.85f, 0.52f, 0.92f, bodyD, 0.0f);                     // chasis largo
+    TB(0.0f, 1.35f, 0.56f, 0.95f, 0.92f, 1.55f, body, 0.0f);                      // cofre (motor)
+    TB(0.0f, 1.35f, 0.58f, 0.97f, 1.55f, 1.62f, bodyD, 0.0f);
+    TB(0.0f, 2.34f, 0.46f, 0.05f, 0.80f, 1.40f, dark, 0.0f);                      // parrilla frontal con rejillas
+    for (int k = 0; k < 4; k++) TB(0.0f, 2.40f, 0.40f, 0.02f, 0.86f + 0.12f * (float)k, 0.91f + 0.12f * (float)k, steel, 0.0f);
+    TB(-0.40f, 2.36f, 0.09f, 0.04f, 1.12f, 1.28f, lamp, 0.8f);                    // faros
+    TB( 0.40f, 2.36f, 0.09f, 0.04f, 1.12f, 1.28f, lamp, 0.8f);
+    TB(0.30f, 1.80f, 0.05f, 0.05f, 1.62f, 2.45f, dark, 0.0f);                     // escape
+    TB(0.30f, 1.80f, 0.09f, 0.09f, 2.45f, 2.52f, steel, 0.0f);
+    TB(-1.12f, -0.75f, 0.30f, 0.92f, 1.60f, 1.70f, body, 0.0f);                   // salpicaderas
+    TB( 1.12f, -0.75f, 0.30f, 0.92f, 1.60f, 1.70f, body, 0.0f);
+    TB(0.0f, -0.70f, 0.82f, 0.95f, 0.92f, 1.00f, bodyD, 0.0f);                    // piso de la cabina
+    TB(0.0f, -0.62f, 0.28f, 0.24f, 1.00f, 1.34f, seat, 0.0f);                     // asiento
+    TB(0.0f, -0.88f, 0.28f, 0.05f, 1.34f, 1.82f, seat, 0.0f);
+    TB(0.0f, 0.12f, 0.05f, 0.05f, 1.00f, 1.50f, dark, 0.0f);                      // volante
+    TB(0.0f, 0.06f, 0.28f, 0.03f, 1.48f, 1.54f, dark, 0.0f);
+    for (int q = 0; q < 4; q++)                                                    // pilares de la cabina
+        TB((q & 1) ? 0.82f : -0.82f, (q & 2) ? 0.22f : -1.64f, 0.04f, 0.04f, 1.00f, 2.70f, body, 0.0f);
+    TB(0.0f, -0.71f, 0.95f, 1.08f, 2.70f, 2.80f, body, 0.0f);                     // techo
+    TB(0.0f, -1.64f, 0.76f, 0.02f, 1.55f, 2.60f, glass, 0.15f);                   // vidrios
+    TB(-0.82f, -0.71f, 0.02f, 0.88f, 1.55f, 2.60f, glass, 0.15f);
+    TB( 0.82f, -0.71f, 0.02f, 0.88f, 1.55f, 2.60f, glass, 0.15f);
+    TB(0.0f, 0.22f, 0.76f, 0.02f, 1.55f, 2.60f, glass, 0.15f);
+    TB(0.0f, -1.95f, 0.38f, 0.14f, 0.55f, 0.72f, dark, 0.0f);                     // enganche trasero
+    TB(0.0f, -2.10f, 0.05f, 0.05f, 0.72f, 0.95f, steel, 0.0f);
+#undef TB
+}
+
 // Granero (establo de ladrillo): paredes delgadas rojas con molduras blancas, techo de granero (mansarda) con ventana del
 // henil, cupula con veleta, faroles, pacas. Cuarto de x 316..332, z 300..324; puerta doble al sur (x 320..328).
 // Y el letrero "BIENVENIDO" (de madera, sin neon) sobre el camino, antes de llegar.
@@ -9044,6 +9094,7 @@ static void draw_barn(float t)
         box_rot(317.4f, 327.2f, 0, 0, 0, 0.95f, 0.5f, 0.0f, 0.6f, hay, 0.0f);
         box_rot(317.4f, 327.2f, 0, 0, 0, 0.85f, 0.45f, 0.6f, 1.2f, hay2, 0.0f);
         box_rot(330.8f, 327.0f, 0, 0, 0, 0.95f, 0.5f, 0.0f, 0.6f, hay2, 0.0f);
+        draw_tractor(324.0f, 312.0f, 0.3f);                                          // el tractor, en medio del granero
     }
 }
 
@@ -9601,10 +9652,28 @@ static void mon_bones(Xf X[10])
     X[3] = xf_rot(X[2], PIV_ELA_Y, PIV_ELA_Z, elA);
     X[4] = xf_rot(root, PIV_SHB_Y, PIV_SHB_Z, shB);
     X[5] = xf_rot(X[4], PIV_ELB_Y, PIV_ELB_Z, elB);
-    X[6] = xf_rot(root, PIV_HIPA_Y, PIV_HIPA_Z, -0.9f * A * (sinf(lA) + 0.12f * f * sinf(2.0f * lA)));
-    X[7] = xf_rot(X[6], PIV_KNA_Y, PIV_KNA_Z, 0.95f * A * FLEX(lA - 0.4f));
-    X[8] = xf_rot(root, PIV_HIPB_Y, PIV_HIPB_Z, -0.9f * A * (sinf(lB) + 0.12f * f * sinf(2.0f * lB)));
-    X[9] = xf_rot(X[8], PIV_KNB_Y, PIV_KNB_Z, 0.95f * A * FLEX(lB - 0.4f));
+    float hA = -0.9f * A * (sinf(lA) + 0.12f * f * sinf(2.0f * lA)), kA = 0.95f * A * FLEX(lA - 0.4f);
+    float hB = -0.9f * A * (sinf(lB) + 0.12f * f * sinf(2.0f * lB)), kB = 0.95f * A * FLEX(lB - 0.4f);
+    if (mon_clm > 0.0f) {                                            // ESCALERA (humanoide): mira a los peldaños, manos y pies alternan en diagonal
+        float cb = clampf(fminf(mon_clm * 14.0f, (1.0f - mon_clm) * 14.0f), 0.0f, 1.0f), cp = mon_clm_ph;
+        float sA = sinf(cp), sB = -sA;
+        float tshA = -2.40f + 0.60f * sA, telA = -0.30f - 0.55f * fmaxf(0.0f, sA);
+        float tshB = -2.40f + 0.60f * sB, telB = -0.30f - 0.55f * fmaxf(0.0f, sB);
+        float thA = -0.30f - 0.55f * fmaxf(0.0f, sB) - 0.15f * sB, tkA = 0.25f + 0.95f * fmaxf(0.0f, sB);       // la pierna A sube cuando sube la mano B
+        float thB = -0.30f - 0.55f * fmaxf(0.0f, sA) - 0.15f * sA, tkB = 0.25f + 0.95f * fmaxf(0.0f, sA);
+        shA += (tshA - shA) * cb; elA += (telA - elA) * cb; shB += (tshB - shB) * cb; elB += (telB - elB) * cb;
+        hA += (thA - hA) * cb; kA += (tkA - kA) * cb; hB += (thB - hB) * cb; kB += (tkB - kB) * cb;
+        X[0] = root = xf_rot(id, PIV_BODY_Y, PIV_BODY_Z, pitch + (0.14f + 0.03f * sA - pitch) * cb);                 // el torso se inclina hacia la escalera
+        root.ty += bob * (1.0f - cb) + 0.02f * cb * sinf(2.0f * cp);
+        X[0] = root;
+        X[1] = xf_rot(root, PIV_NECK_Y, PIV_NECK_Z, -0.18f * cb);                                                      // levanta la cara
+        X[2] = xf_rot(root, PIV_SHA_Y, PIV_SHA_Z, shA); X[3] = xf_rot(X[2], PIV_ELA_Y, PIV_ELA_Z, elA);
+        X[4] = xf_rot(root, PIV_SHB_Y, PIV_SHB_Z, shB); X[5] = xf_rot(X[4], PIV_ELB_Y, PIV_ELB_Z, elB);
+    }
+    X[6] = xf_rot(root, PIV_HIPA_Y, PIV_HIPA_Z, hA);
+    X[7] = xf_rot(X[6], PIV_KNA_Y, PIV_KNA_Z, kA);
+    X[8] = xf_rot(root, PIV_HIPB_Y, PIV_HIPB_Z, hB);
+    X[9] = xf_rot(X[8], PIV_KNB_Y, PIV_KNB_Z, kB);
 #undef FLEX
 }
 
@@ -9723,8 +9792,7 @@ static void draw_stalker(void)
     float Rp[9], Rr[9], Rt[9];
     const int scare = (state == 1);
     const float cr = (scare ? 0.0f : mon_runf * mm);         // intensidad de la carrera de caza (0 = camina)
-    const float jt_ = scare ? fmaxf(0.0f, (float)js_t - 0.5f * (float)js_ta) * 0.4f : 0.0f;               // reloj lento del susto: los brazos se mueven con calma
-    const float g1 = scare ? clampf(jt_ / 14.0f, 0.0f, 1.0f) : 0.0f, g2 = scare ? clampf((jt_ - 14.0f) / 12.0f, 0.0f, 1.0f) : 0.0f, g3 = scare ? clampf((jt_ - 26.0f) / 8.0f, 0.0f, 1.0f) : 0.0f;
+    const float g1 = scare ? clampf((float)js_t / 14.0f, 0.0f, 1.0f) : 0.0f, g2 = scare ? clampf((float)(js_t - 14) / 12.0f, 0.0f, 1.0f) : 0.0f, g3 = scare ? clampf((float)(js_t - 26) / 8.0f, 0.0f, 1.0f) : 0.0f;
     float pit = 0.10f + 0.58f * cr + 0.30f * g3;                 // encorvado hacia adelante, casi a cuatro patas
     rot_pitch(Rp, pit); rot_roll(Rr, side * (stk_kind == 1 ? 0.62f : 0.50f) * lean + 0.16f * cr * sinf(ph * 0.5f));            // el tronco se bambolea de lado a lado al correr
     for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) Rt[i * 3 + j] = Rr[i * 3] * Rp[j] + Rr[i * 3 + 1] * Rp[3 + j] + Rr[i * 3 + 2] * Rp[6 + j];
@@ -10366,7 +10434,7 @@ static void draw_fog(float t)
             }
     }
     const float tt = t + 2.0f * sinf(t * 0.07f);                                            // velocidad de deriva variable
-    const float o1u = tt * 0.0315f, o1v = tt * 0.0190f, o2u = -tt * 0.0160f, o2v = tt * 0.0240f;
+    const float o1u = tt * 0.058f, o1v = tt * 0.034f, o2u = -tt * 0.030f, o2v = tt * 0.046f;      // deriva mas viva: la niebla se nota moverse
     static float vsx[FG_N][FG_N], vsy[FG_N][FG_N], vcz[FG_N][FG_N], va[FG_N][FG_N], vr[FG_N][FG_N], vg[FG_N][FG_N], vb[FG_N][FG_N];
     static int vz[FG_N][FG_N];
     for (int pass = 0; pass < 2; pass++) {       // pase 0: malla fina junto al jugador (interactiva); pase 1: capa lejana gruesa que cubre todo lo que se renderiza (sin interaccion)
@@ -10383,22 +10451,25 @@ static void draw_fog(float t)
             float ddx = wx - px, ddz = wz - pz, dist = sqrtf(ddx * ddx + ddz * ddz);
             float ed = pass ? clampf((dist - 5.0f) * (1.0f / 3.0f), 0.0f, 1.0f) * clampf((FOGR - dist) * (1.0f / 8.0f), 0.0f, 1.0f) : clampf((8.0f - dist) * (1.0f / 3.0f), 0.0f, 1.0f);                  // borde de la malla
             if (fog_lv == 1) { float zx = wx - MAPB_X, zz_ = wz - MAPB_Z, zd = sqrtf(zx * zx + zz_ * zz_); ed *= clampf((26.0f - zd) * (1.0f / 8.0f), 0.0f, 1.0f); }   // PRUEBA: solo cerca del cartel
-            if (ed <= 0.0f) continue;
-            int cx = (int)floorf(wx * 0.25f), cz = (int)floorf(wz * 0.25f);
-            if (cx < 0 || cz < 0 || cx >= MW || cz >= MH || !fog_out[cz][cx]) continue;     // nada dentro de casas ni sobre paredes
-            float cl = (pass ? 0.0f : fg_cl[j][i]); if (cl > 1.0f) cl = 1.0f;
+            // un vertice sin niebla (ralo, dentro de una pared o fuera del borde) NO descarta el cuadro: queda con alfa 0 y la niebla se desvanece hasta el (antes se cortaba recto y formaba un circulo)
+            int live = (ed > 0.0f);
+            if (live) { int cx = (int)floorf(wx * 0.25f), cz = (int)floorf(wz * 0.25f); if (cx < 0 || cz < 0 || cx >= MW || cz >= MH || !fog_out[cz][cx]) live = 0; }
+            float cl = 0.0f, d = 0.0f, hf = 0.0f, a = 0.0f;
+            if (live) {
+            cl = (pass ? 0.0f : fg_cl[j][i]); if (cl > 1.0f) cl = 1.0f;
             float su = (wx - (pass ? 0.0f : fg_dx[j][i]) + wob_r[j]) * 0.09f, sv = (wz - (pass ? 0.0f : fg_dz[j][i]) + wob_c[i]) * 0.09f;   // el dibujo de la niebla se empuja hacia los lados
             float n1 = fog_noise(su + o1u, sv + o1v), n2 = fog_noise(su * 2.3f + o2u + 17.0f, sv * 2.3f + o2v + 9.0f);
-            float d = 0.62f * n1 + 0.38f * n2;
+            d = 0.62f * n1 + 0.38f * n2;
             d = clampf((d - 0.22f) * (1.0f / 0.36f), 0.0f, 1.0f); d = d * d * (3.0f - 2.0f * d);     // capa gruesa con zonas ralas y zonas densas
             d *= 1.0f + (pass ? 0.0f : fg_rim[j][i]);
             float hole = clampf((dist - 0.9f) * (1.0f / 2.0f), 0.0f, 1.0f);                  // nunca tapa la camara
             float enz = fog_noise(wx * 1.1f + 3.0f, wz * 1.1f + 7.0f);                         // ruido fino: el borde del hueco sale irregular, no redondo
-            float hf = clampf((cl - 0.30f + (0.5f - enz) * 0.55f) * 2.6f, 0.0f, 1.0f);
-            float a = 100.0f * d * (1.0f - hf) * ed * hole * (spec_day ? 0.85f : 1.0f);
+            hf = clampf((cl - 0.30f + (0.5f - enz) * 0.55f) * 2.6f, 0.0f, 1.0f);
+            a = 100.0f * d * (1.0f - hf) * ed * hole * (spec_day ? 0.85f : 1.0f);
             if (a > 88.0f) a = 88.0f;                                                      // nunca opaca del todo: se siguen viendo los objetos del suelo
-            if (a < 1.5f) continue;
-            float wy = fy + 0.07f + 0.20f * d * (1.0f - hf);                                 // donde es densa sube un poco: no es un plano liso
+            if (a < 1.5f) a = 0.0f;
+            }
+            float wy = fy + 0.07f + (0.34f + 0.10f * sinf(t * 0.9f + wx * 0.55f + wz * 0.41f)) * d * (1.0f - hf);   // volumen: donde es densa se alza en bultos que suben y bajan despacio                                 // donde es densa sube un poco: no es un plano liso
             float pdx = ddx + (pass ? 0.0f : fg_dx[j][i]) * 0.7f, pdz = ddz + (pass ? 0.0f : fg_dz[j][i]) * 0.7f;               // la propia malla se desplaza hacia afuera
             float cy0 = wy - cam_y, cz0 = pdx * fx + pdz * fz, cxv = pdx * rx + pdz * rz;
             float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
@@ -10407,7 +10478,7 @@ static void draw_fog(float t)
             vsx[j][i] = W * 0.5f + cxv / czv * FOCAL; vsy[j][i] = H * 0.5f - cyv / czv * FOCAL; vcz[j][i] = czv; va[j][i] = a;
             { int zi = (int)(16777000.0f * (NEAR_Z / czv)); vz[j][i] = zi < 1 ? 1 : (zi > 16777215 ? 16777215 : zi); }
             float cr, cg, cb;                                                                // luz: ambiente + linterna + fogatas / postes
-            if (spec_day) { cr = 235.0f; cg = 240.0f; cb = 248.0f; }
+            if (spec_day) { float vk = 0.84f + 0.16f * d; cr = 235.0f * vk; cg = 240.0f * vk; cb = 248.0f * vk; }
             else {
                 float amb = 0.10f;
                 if (flash_on) { float att = 1.0f - sqrtf(dist * dist + cy0 * cy0) / amb_r; if (att > 0.0f) amb += att * att * 0.9f; }
@@ -10419,12 +10490,14 @@ static void draw_fog(float t)
                     lr += at * fire_l[k][4]; lg += at * fire_l[k][5]; lb += at * fire_l[k][6];
                 }
                 cr = 150.0f * amb + 255.0f * lr; cg = 165.0f * amb + 255.0f * lg; cb = 185.0f * amb + 255.0f * lb;
+                { float vk = 0.80f + 0.32f * d; cr *= vk; cg *= vk; cb *= vk; }                  // las crestas se ven mas claras que los valles: da relieve
             }
             vr[j][i] = clampf(cr, 0.0f, 255.0f); vg[j][i] = clampf(cg, 0.0f, 255.0f); vb[j][i] = clampf(cb, 0.0f, 255.0f);
         }
     for (int j = 0; j < NN - 1; j++)
         for (int i = 0; i < NN - 1; i++) {
             if (vcz[j][i] < 0.0f || vcz[j][i + 1] < 0.0f || vcz[j + 1][i] < 0.0f || vcz[j + 1][i + 1] < 0.0f) continue;
+            if (va[j][i] <= 0.0f && va[j][i + 1] <= 0.0f && va[j + 1][i] <= 0.0f && va[j + 1][i + 1] <= 0.0f) continue;          // totalmente transparente: no se dibuja
             float xa = vsx[j][i], xb = vsx[j][i + 1], xc = vsx[j + 1][i + 1], xd = vsx[j + 1][i];
             float ya = vsy[j][i], yb = vsy[j][i + 1], yc = vsy[j + 1][i + 1], yd = vsy[j + 1][i];
             if ((xa < -40.0f && xb < -40.0f && xc < -40.0f && xd < -40.0f) || (xa > W + 40.0f && xb > W + 40.0f && xc > W + 40.0f && xd > W + 40.0f)) continue;
@@ -28168,6 +28241,83 @@ static void draw_glows(float t)
 }
 
 // ---------------- IA del monstruo (BFS) ----------------
+// ---------------- Huecos grandes en las paredes de la alcantarilla: de ahi puede salir el monstruo (25% cada vez que pasas cerca) ----------------
+#define NSHOLE 16
+static float sh_x[NSHOLE], sh_z[NSHOLE], sh_nx[NSHOLE], sh_nz[NSHOLE], sh_cd = 20.0f;
+static int sh_n, sh_built, sh_arm[NSHOLE], sh_roll, mon_hole_ev;
+static void sewer_holes_build(void)
+{
+    sh_built = 1; sh_n = 0;
+    for (int cz = 1; cz < MH - 1 && sh_n < NSHOLE; cz++)
+        for (int cx = 1; cx < MW - 1 && sh_n < NSHOLE; cx++) {
+            if (map1[cz][cx] != 's') continue;
+            for (int d = 0; d < 4; d++) {
+                int nx = cx + (d == 2) - (d == 3), nz = cz + (d == 1) - (d == 0);
+                if (cell_info(map1[nz][nx], 1).kind != 2) continue;
+                if (hash2(cx * 7 + d, cz * 13 + 5) % 23 != 0) continue;
+                float hx = (d == 2) ? (float)(cx + 1) * CS : ((d == 3) ? (float)cx * CS : ((float)cx + 0.5f) * CS);
+                float hz = (d == 1) ? (float)(cz + 1) * CS : ((d == 0) ? (float)cz * CS : ((float)cz + 0.5f) * CS);
+                float nxx = (d == 2) ? -1.0f : ((d == 3) ? 1.0f : 0.0f), nzz = (d == 1) ? -1.0f : ((d == 0) ? 1.0f : 0.0f);
+                int ok = 1;
+                for (int k = 0; k < sh_n; k++) { float ex = sh_x[k] - hx, ez = sh_z[k] - hz; if (ex * ex + ez * ez < 14.0f * 14.0f) ok = 0; }
+                for (int k = 0; k < NMH; k++) { float ex = (manholes[k][0] + 0.5f) * CS - hx, ez = (manholes[k][1] + 0.5f) * CS - hz; if (ex * ex + ez * ez < 10.0f * 10.0f) ok = 0; }
+                if (!ok) continue;
+                sh_x[sh_n] = hx; sh_z[sh_n] = hz; sh_nx[sh_n] = nxx; sh_nz[sh_n] = nzz; sh_arm[sh_n] = 0; sh_n++;
+                break;
+            }
+        }
+}
+static void draw_sewer_holes(void)
+{
+    if (cur_layer != 1 || climbing) return;
+    if (!sh_built) sewer_holes_build();
+    static const float blk[3] = { 3.f, 3.f, 5.f }, stone[3] = { 62.f, 66.f, 48.f }, stoneD[3] = { 44.f, 48.f, 36.f }, claw[3] = { 150.f, 146.f, 120.f };
+    const float fy = SEWER_Y;
+    for (int i = 0; i < sh_n; i++) {
+        if (!in_view(sh_x[i], sh_z[i], 3.0f, fminf(draw_lim, 26.0f))) continue;
+        const float x = sh_x[i], z = sh_z[i], nx = sh_nx[i], nz = sh_nz[i], a = atan2f(nx, nz);
+        box_rot(x + nx * 0.04f, z + nz * 0.04f, a, 0, 0, 1.45f, 0.03f, fy, fy + 2.9f, blk, 0.0f);                 // la oscuridad del hueco
+        box_rot(x + nx * 0.04f, z + nz * 0.04f, a, 0, 0, 0.9f, 0.03f, fy + 2.9f, fy + 3.2f, blk, 0.0f);
+        box_rot(x + nx * 0.13f, z + nz * 0.13f, a, 0, 0, 1.85f, 0.12f, fy + 3.2f, fy + 3.55f, stone, 0.0f);        // dintel
+        box_rot(x + nx * 0.13f, z + nz * 0.13f, a, -1.65f, 0, 0.22f, 0.12f, fy, fy + 3.2f, stone, 0.0f);          // jambas
+        box_rot(x + nx * 0.13f, z + nz * 0.13f, a,  1.65f, 0, 0.22f, 0.12f, fy, fy + 3.2f, stone, 0.0f);
+        box_rot(x + nx * 0.13f, z + nz * 0.13f, a, -1.15f, 0, 0.30f, 0.12f, fy + 2.7f, fy + 3.2f, stoneD, 0.0f);    // esquinas rotas
+        box_rot(x + nx * 0.13f, z + nz * 0.13f, a,  1.15f, 0, 0.30f, 0.12f, fy + 2.7f, fy + 3.2f, stoneD, 0.0f);
+        for (int k = 0; k < 3; k++) {                                                                             // escombros y marcas de garras
+            unsigned int h = hash2(i * 31 + k, 4401 + k);
+            float lx = ((float)(h & 255u) / 255.0f - 0.5f) * 2.4f, lz = 0.35f + (float)((h >> 8) & 127u) / 127.0f * 0.7f, sz = 0.10f + (float)((h >> 16) & 15u) * 0.012f;
+            box_rot(x + nx * lz, z + nz * lz, a, lx, 0, sz, sz, fy, fy + sz * 1.6f, stoneD, 0.0f);
+            box_rot(x + nx * 0.18f, z + nz * 0.18f, a, 1.95f + 0.12f * (float)k, 0, 0.012f, 0.012f, fy + 0.9f, fy + 1.9f, claw, 0.0f);
+        }
+    }
+}
+// el monstruo sale de un hueco: 25% cada vez que pasas cerca (te acercas a menos de 6 m despues de haber estado a mas de 10 m)
+static void mon_hole_check(float dt, int pl, int fr)
+{
+    if (!sh_built) sewer_holes_build();
+    if (sh_cd > 0.0f) sh_cd -= dt;
+    int busy = (pl != 1 || climbing || hide_id >= 0 || mon_clm > 0.0f || mon_emerge > 0.0f || fr);
+    float mdx = sx_ - px, mdz = sz_ - pz;
+    int close_m = (mlayer == 1 && mdx * mdx + mdz * mdz < 20.0f * 20.0f);          // ya esta cerca de ti en la alcantarilla
+    for (int i = 0; i < sh_n; i++) {
+        float ex = sh_x[i] - px, ez = sh_z[i] - pz, d2 = ex * ex + ez * ez;
+        if (d2 > 100.0f) sh_arm[i] = 1;
+        else if (d2 < 36.0f && sh_arm[i] && !busy) {
+            sh_arm[i] = 0;
+            unsigned int h = hash2((int)game_seed + sh_roll * 17 + i, 9091); sh_roll++;
+            if ((h % 100u) < 25u && sh_cd <= 0.0f && !close_m) {
+                mlayer = 1; mon_y = SEWER_Y;
+                sx_ = sh_x[i] - sh_nx[i] * 1.3f; sz_ = sh_z[i] - sh_nz[i] * 1.3f;                  // empieza dentro de la oscuridad del hueco
+                mon_em_nx = sh_nx[i]; mon_em_nz = sh_nz[i]; mon_emerge = 1.25f;
+                mon_face = atan2f(sh_nx[i], sh_nz[i]); mon_spd = 0.0f; mon_runf = 0.0f;
+                mon_has = 1; mon_lx = px; mon_lz = pz; mon_ll = 1; mon_look_t = 0.0f; mon_wp_ok = 0;
+                sh_cd = 45.0f; mon_hole_ev = 1;
+                break;
+            }
+        }
+    }
+}
+
 static void compute_flow(int layer, int tx, int tz)
 {
     int h = 0, t = 0;
@@ -28212,9 +28362,9 @@ static int   frenzy_msg;        // cuadros que se muestra el mensaje
 static int need_flow = 1, last_layer = -1, last_foot = 0;
 // ---- AMBOS: dos criaturas a la vez. La que no esta cargada vive en mon_alt y se intercambia al simularla / dibujarla ----
 #define MS_F(X) X(sx_) X(sz_) X(mon_wait) X(mon_y) X(mon_phase) X(mon_spd) X(mon_runf) X(mon_face) X(mon_lx) X(mon_lz) X(mon_look_t) X(mon_wpx) X(mon_wpz) \
-    X(mon_uv_t) X(mon_blind_t) X(mon_cover) X(mon_blind_yaw) X(stk_unseen) X(stk_t) X(stk_dur) X(stk_stare) X(stk_lean) X(stk_lost) X(stk_cx) X(stk_cz) X(stk_ax) X(stk_az) X(stk_hide) X(mon_stuck)
+    X(mon_uv_t) X(mon_blind_t) X(mon_cover) X(mon_blind_yaw) X(stk_unseen) X(stk_t) X(stk_dur) X(stk_stare) X(stk_lean) X(stk_lost) X(stk_cx) X(stk_cz) X(stk_ax) X(stk_az) X(stk_hide) X(mon_stuck) X(mon_clm) X(mon_clm_ph) X(mon_emerge) X(mon_em_nx) X(mon_em_nz)
 #define MS_I(X) X(mlayer) X(mon_seen) X(mon_ll) X(mon_has) X(mon_wp_ok) X(mon_wp_n) X(mon_last_chase) X(mon_target) X(mon_foot_event) X(stk_mode) X(stk_kind) X(stk_side) X(stk_have) X(stk_n) \
-    X(stk_back) X(stk_mv) X(stk_tgt) X(stk_vis_i) X(need_flow) X(last_layer) X(last_foot)
+    X(stk_back) X(stk_mv) X(stk_tgt) X(stk_vis_i) X(need_flow) X(last_layer) X(last_foot) X(mon_clm_dir)
 #define MS_CNT(n) +1
 enum { MS_NF = 0 MS_F(MS_CNT), MS_NI = 0 MS_I(MS_CNT) };
 static struct { float f[MS_NF]; int i[MS_NI]; } mon_alt;
@@ -28483,7 +28633,7 @@ static void stk_scare_go(float x, float z, float lx, float lz, int kind)      //
 {
     stk_scare_cd = 25.0f;
     stk_mode = SK_SCARE; stk_have = 0; stk_kind = kind; stk_t = 0.0f; stk_lean = 0.0f; stk_stare = 0.0f; stk_unseen = 0.0f; stk_back = 0;
-    sx_ = x; sz_ = z; mlayer = 0; mon_y = 0.0f; mon_spd = 0.0f; mon_runf = 0.0f; mon_has = 0; mon_wp_ok = 0;
+    sx_ = x; sz_ = z; mlayer = 0; mon_y = 0.0f; mon_spd = 0.0f; mon_clm = 0.0f; mon_emerge = 0.0f; mon_runf = 0.0f; mon_has = 0; mon_wp_ok = 0;
     mon_face = atan2f(px - x, pz - z);
     stk_side = (lx * cosf(mon_face) - lz * sinf(mon_face) > 0.0f) ? 1 : -1;
     stk_ax = -lx; stk_az = -lz;                                                 // al irse se mete hacia atras, dentro de la pared
@@ -28549,7 +28699,7 @@ static int stk_scare_run(float dt)
     if (stk_t > 2.8f) {                                                          // desaparece: reaparece lejos
         float ax = 58.0f - px, az = 100.0f - pz, bx = MON_X - px, bz = MON_Z - pz;
         if (ax * ax + az * az > bx * bx + bz * bz) { sx_ = 58.0f; sz_ = 100.0f; } else { sx_ = MON_X; sz_ = MON_Z; }
-        mlayer = 0; mon_y = 0.0f; stk_mode = SK_WALK; stk_have = 0; stk_lean = 0.0f; stk_tgt = -1; mon_wp_ok = 0; mon_look_t = 0.0f; need_flow = 1;
+        mlayer = 0; mon_y = 0.0f; stk_mode = SK_WALK; mon_clm = 0.0f; mon_emerge = 0.0f; stk_have = 0; stk_lean = 0.0f; stk_tgt = -1; mon_wp_ok = 0; mon_look_t = 0.0f; need_flow = 1;
         return 0;
     }
     return 2;
@@ -28633,7 +28783,8 @@ static void update_monster(float dt, int notes)
         frenzy_w -= dt;
         if (frenzy_w <= 0.0f) { frenzy_w = 0.0f; frenzy_t = FRENZY_T; frenzy_go = 1; need_flow = 1; }
     } else if (frenzy_t > 0.0f) { frenzy_t -= dt; if (frenzy_t < 0.0f) frenzy_t = 0.0f; }
-    mon_cover += ((mon_blind_t > 0.0f ? 1.0f : 0.0f) - mon_cover) * clampf(dt * (mon_blind_t > 0.0f ? 7.0f : 3.0f), 0.0f, 1.0f);
+    const float uvs = (mon_blind_t > 0.0f) ? 0.0f : clampf(mon_uv_t * (1.0f / 0.35f), 0.0f, 1.0f);   // 0..1: la luz UV le esta dando (sube rapido, baja al dejar de apuntarle)
+    mon_cover += (((mon_blind_t > 0.0f) ? 1.0f : 0.9f * uvs) - mon_cover) * clampf(dt * ((mon_blind_t > 0.0f || uvs > 0.0f) ? 7.0f : 3.0f), 0.0f, 1.0f);   // alumbrado: se tapa los ojos pero sigue avanzando
     if (mon_blind_t > 0.0f) {                                 // ciego: se queda quieto tapandose los ojos
         mon_blind_t -= dt;
         mon_spd  += (0.0f - mon_spd)  * clampf(dt * 8.0f, 0.0f, 1.0f);
@@ -28644,6 +28795,35 @@ static void update_monster(float dt, int notes)
     }
     int pl = cur_layer;
     int fr = frenzy_t > 0.0f;
+    if (mon_clm > 0.0f) {                                     // TREPANDO LA ESCALERA: humanoide, mira a los peldaños y baja (o sube) mano sobre mano
+        const float lx_ = (manholes[last_ladder][0] + 0.5f) * CS, lz_ = (manholes[last_ladder][1] + 0.5f) * CS + SHAFT_H - 0.45f;
+        mon_clm += dt / (fr ? 1.7f : 3.8f);
+        float u = mon_clm > 1.0f ? 1.0f : mon_clm;
+        float k_ = clampf(dt * 9.0f, 0.0f, 1.0f);
+        sx_ += (lx_ - sx_) * k_; sz_ += (lz_ - sz_) * k_;
+        mon_face += wrap_pi(0.0f - mon_face) * k_;
+        mon_y = mon_clm_dir ? SEWER_Y * u : SEWER_Y * (1.0f - u);
+        mlayer = mon_clm_dir ? (u < 0.5f ? 0 : 1) : (u < 0.5f ? 1 : 0);
+        mon_spd = 0.0f; mon_runf = 0.0f;
+        mon_clm_ph += dt * (mon_clm_dir ? 6.2f : -6.2f);
+        if (mon_clm >= 1.0f) {                                // llego al otro lado
+            mon_clm = 0.0f; mlayer = mon_clm_dir ? 1 : 0; mon_y = mon_clm_dir ? SEWER_Y : 0.0f;
+            sx_ = (manholes[last_ladder][0] + 0.5f) * CS; sz_ = (manholes[last_ladder][1] + 0.5f) * CS - 1.4f;
+            mon_wait = 0.0f; need_flow = 1; mon_has = 0; mon_wp_ok = 0; mon_look_t = 3.0f;
+        }
+        return;
+    }
+    if (mon_emerge > 0.0f) {                                  // sale de un hueco de la pared de la alcantarilla, caminando hacia afuera
+        mon_emerge -= dt; if (mon_emerge < 0.0f) mon_emerge = 0.0f;
+        sx_ += mon_em_nx * 1.55f * dt; sz_ += mon_em_nz * 1.55f * dt;
+        mon_face = atan2f(mon_em_nx, mon_em_nz);
+        mon_spd += (1.7f - mon_spd) * clampf(dt * 6.0f, 0.0f, 1.0f); mon_runf = 0.0f;
+        mon_phase += fminf(mon_spd, 7.0f) * dt * 3.0f;
+        if (mon_emerge > 0.0f) return;
+        need_flow = 1;
+    }
+    mon_hole_check(dt, pl, fr);
+    if (mon_emerge > 0.0f) { need_flow = 1; return; }
     int sk_m = stalker_pre(dt);
     if (sk_m == 2) return;
     const int sk = (sk_m == 1);                               // acechador yendo a esconderse: no oye ni ve (solo camina a su sitio)
@@ -28704,9 +28884,8 @@ static void update_monster(float dt, int notes)
         float ex = tx - sx_, ez = tz - sz_;
         if (ex * ex + ez * ez < 1.8f * 1.8f) {
             mon_wait += dt;
-            if (mon_wait > (fr ? 0.8f : 4.0f)) {            // sube o baja por la escalera
-                mlayer = pl; mon_y = pl ? SEWER_Y : 0.0f;
-                sx_ = tx; sz_ = tz - 1.4f; mon_wait = 0.0f; need_flow = 1; mon_has = 0; mon_wp_ok = 0; mon_look_t = 3.0f;
+            if (mon_wait > (fr ? 0.3f : 1.2f)) {            // sube o baja por la escalera: ahora se le ve trepar peldaño por peldaño
+                mon_clm = 0.0001f; mon_clm_dir = pl ? 1 : 0; mon_clm_ph = 0.0f; mon_wait = 0.0f;
             }
         }
         chase = 1;
@@ -28766,6 +28945,7 @@ static void update_monster(float dt, int notes)
         }
         if (fr) speed *= FRENZY_MUL;                                          // enloquecido: velocidad x10
         if (sk) { float ddp_ = sqrtf((px - sx_) * (px - sx_) + (pz - sz_) * (pz - sz_)); speed *= (ddp_ > 35.0f ? 1.25f : 0.55f); }     // lejos: viaja rapido hacia ti; cerca: sigiloso
+        speed *= 1.0f - uvs * (0.50f + 0.20f * clampf(mon_uv_t * (1.0f / 3.0f), 0.0f, 1.0f));      // la UV lo frena (hasta 70% mas lento) y avanza a ciegas
         if (mon_move(ex / len * speed * dt, ez / len * speed * dt)) mon_stuck = 0.0f;
         else { mon_stuck += dt; if (mon_stuck > 1.0f) { mon_stuck = 0.0f; mon_wp_ok = 0; need_flow = 1; if (stk_tgt >= 0) { stk_visited |= 1u << stk_tgt; stk_tgt = -1; } } }     // atorado en una pared: elige otro destino
         spd_now = speed;
@@ -28864,6 +29044,7 @@ static void reset_game(void)
     stk_back = 0; stk_mv = 0; stk_unseen = 0.0f;
     stk_mode = SK_WALK; stk_have = 0; stk_n = 0; stk_lean = 0.0f; stk_stare = 0.0f; stk_t = 0.0f; stk_hide = 0.0f; stk_lost = 0.0f;
     mon_phase = 0.0f; mon_spd = 0.0f; mon_runf = 0.0f; mon_uv_t = 0.0f; uvc_aim = 0; mon_blind_t = 0.0f; mon_cover = 0.0f;
+    mon_clm = 0.0f; mon_emerge = 0.0f; sh_cd = 20.0f; sh_roll = 0; for (int i_ = 0; i_ < NSHOLE; i_++) sh_arm[i_] = 0;
     mon_foot_event = 0; js_victim = 0; mon_target = 0; noise_on = 0; for (int q_ = 0; q_ < MAXP; q_++) { pl_dn[q_] = 0; pl_rv[q_] = 0.0f; pl_spw[q_] = 0; pl_bnd[q_] = 0; rv_on[q_] = 0; rv_tgt[q_] = -1; }
     mon_face = atan2f(SPAWN_X - MON_X, SPAWN_Z - MON_Z); mon_seen = 0; mon_has = 0; mon_wp_ok = 0; mon_wp_n = 0; mon_look_t = 0.0f; mon_last_chase = 0; frenzy_t = 0.0f; frenzy_w = 0.0f; frenzy_go = 0; frenzy_msg = 0;
     for (int i = 0; i < MAXP; i++) {
@@ -28889,7 +29070,7 @@ static void reset_game(void)
 static int audio_state;      // 0 no incluido en esta version, 1 fallo al iniciar, 2 activo
 static int audio_err;        // por que no arranco: 1 modulo audsrv no responde, 2 audsrv_init fallo, 3 formato rechazado, 4 sin memoria del IOP
 #define WS_N 12
-enum { SFX_DIRT, SFX_HARD, SFX_WATER, SFX_CLICK, SFX_SCREAM, SFX_DOOR, SFX_KEY, SFX_ROAR, SFX_MSTEP, SFX_UV, SFX_BLIND, SFX_BEEP, SFX_POP, SFX_WIND, SFX_FON, SFX_FOFF, SFX_LOCK, SFX_KEYDROP, SFX_BDDROP, SFX_PDOWN, SFX_ZIPPO, SFX_CAVAR, SFX_PALADROP, SFX_ROCKHIT, SFX_ROCKBRK, SFX_ZIP, SFX_WS0, SFX_N = SFX_WS0 + WS_N };
+enum { SFX_DIRT, SFX_HARD, SFX_WATER, SFX_CLICK, SFX_SCREAM, SFX_DOOR, SFX_KEY, SFX_ROAR, SFX_MSTEP, SFX_UV, SFX_BLIND, SFX_BEEP, SFX_POP, SFX_WIND, SFX_FON, SFX_FOFF, SFX_LOCK, SFX_KEYDROP, SFX_BDDROP, SFX_PDOWN, SFX_ZIPPO, SFX_CAVAR, SFX_PALADROP, SFX_ROCKHIT, SFX_ROCKBRK, SFX_ZIP, SFX_MGR0, SFX_MGR1, SFX_WS0, SFX_N = SFX_WS0 + WS_N };
 #ifdef USE_AUDIO
 #define SR 22050
 #define N_DIRT   3600
@@ -35249,6 +35430,8 @@ static short b_blind[] = {
 static short b_dirt[N_DIRT], b_hard[N_HARD], b_water[N_WATER], b_click[N_CLICK];
 #define N_ZIP 13230                                      // cierre de la carpa (0.6 s)
 static short b_zip[N_ZIP];
+#define N_MGR 19845                                      // quejido del monstruo bajo la luz UV (0.9 s)
+static short b_mgr[2][N_MGR];
 static short b_door[N_DOOR], b_key[N_KEY], b_mstep[N_MSTEP], b_uv[N_UV], b_beep[N_BEEP], b_pop[N_POP], b_wind[N_WIND];
 static short b_fon[] = {
 6833,-9290,-27567,-8312,13886,2336,-3833,13752,10345,-5008,-12830,-5284,1242,3614,6653,6890,4465,-2612,-4909,-4246,1178,5990,4475,208,
@@ -94319,6 +94502,26 @@ static void synth_all(void)
                 b_zip[i] = fsat((tooth + rub) * env * 9500.0f);
             }
         }
+        for (int v = 0; v < 2; v++) {                        // QUEJIDO bajo la UV: voz grave de garganta que se quiebra (armonicos con formantes de "aah" + rasposo); v0 cae, v1 sube y cae
+            float ph = 0.0f, lp1 = 0.0f;
+            for (int i = 0; i < N_MGR; i++) {
+                float t = i / (float)SR, u = t / 0.9f;
+                float f0 = v ? 135.0f + 120.0f * sinf(3.1416f * powf(u, 0.7f)) : 250.0f - 120.0f * u + 40.0f * (1.0f - u) * (1.0f - u);
+                f0 *= 1.0f + 0.05f * sinf(TP * 6.5f * t) + 0.02f * sinf(TP * 47.0f * t);      // temblor de la voz
+                ph += f0 / (float)SR;
+                float sum = 0.0f;
+                for (int k = 1; k <= 16; k++) {
+                    float fk = f0 * (float)k, g = 1.0f / (float)k;
+                    float fa = (fk - 650.0f) / 230.0f, fb = (fk - 1150.0f) / 300.0f;
+                    g *= 1.0f + 2.2f * expf(-fa * fa) + 1.4f * expf(-fb * fb);
+                    sum += g * sinf(TP * ph * (float)k);
+                }
+                float rn = snd_rand(); lp1 += (rn - lp1) * 0.25f;
+                float rasp = (rn - lp1) * (0.5f + 0.5f * sinf(TP * (38.0f + 10.0f * v) * t));  // rasposo a pulsos
+                float env = (t < 0.06f ? t / 0.06f : 1.0f) * (t > 0.6f ? fmaxf(0.0f, (0.9f - t) / 0.3f) : 1.0f);
+                b_mgr[v][i] = fsat((sum * 0.16f + rasp * 0.9f) * env * 8500.0f);
+            }
+        }
         ln = 0.0f;
         float ln2 = 0.0f;
         for (int i = 0; i < N_WIND; i++) {                   // viento lejano entre los arboles
@@ -94358,6 +94561,8 @@ static void synth_all(void)
     sfx_data[SFX_POP] = b_pop;       sfx_len[SFX_POP] = N_POP;
     sfx_data[SFX_WIND] = b_wind;     sfx_len[SFX_WIND] = N_WIND;
     sfx_data[SFX_ZIP] = b_zip;       sfx_len[SFX_ZIP] = N_ZIP;
+    sfx_data[SFX_MGR0] = b_mgr[0];   sfx_len[SFX_MGR0] = N_MGR;
+    sfx_data[SFX_MGR1] = b_mgr[1];   sfx_len[SFX_MGR1] = N_MGR;
     prox_build();
     for (int i = 0; i < 8; i++) voices[i].id = -1;
 }
@@ -94722,38 +94927,43 @@ static void js_begin(void)
     float dx = sx_ - px, dz = sz_ - pz, len = sqrtf(dx * dx + dz * dz);
     if (len < 0.01f) { dx = 0.0f; dz = 1.0f; len = 1.0f; }
     js_dx = dx / len; js_dz = dz / len; js_yaw = atan2f(js_dx, js_dz);
-    js_yaw0 = yaw; js_p0 = pitch;
-    js_ta = (sinf(yaw) * js_dx + cosf(yaw) * js_dz < 0.35f) ? 54 : 0;          // si te agarra por la espalda, primero te gira con la mano
     state = 1; state_timer = 150; js_t = 0;
     climbing = 0; crouched = 0; crouch_f = 0.0f; jump_h = 0.0f; jump_vy = 0.0f;
     js_victim = pl_cur; dth_who = pl_cur; map_open = 0; code_door = -1;
-    flash_on = 1; uv_on = 0; emoji_open = 0; dance_open = 0; hide_id = -1;
+    yaw = js_yaw; flash_on = 1; uv_on = 0; emoji_open = 0; dance_open = 0; hide_id = -1;
+    if (!net_online || pl_cur == net_local) sfx_play(SFX_SCREAM, 1.0f);      // el grito lo oye solo el atrapado (online)
 }
 
-// Estilo FNAF 4: nada de movimientos locos. Si te agarra por la espalda te gira despacio con la mano; luego acerca la cara lentamente y grita
+// El monstruo salta hacia tu cara, la camara tiembla y la pantalla parpadea
 static void js_update(void)
 {
     js_t++;
-    const int ta = js_ta;
-    if (js_t == 1 && ta) sfx_play(SFX_PDOWN, 0.7f);                                       // la mano en el hombro
-    if (js_t == ta + 28 && (!net_online || pl_cur == net_local)) sfx_play(SFX_SCREAM, 1.0f);   // el grito llega cuando ya tienes la cara encima (online: solo lo oye el atrapado)
-    if (js_t == 40 + ta && num_players >= 2 && (!net_online || net_local != js_victim)) sfx_play3(SFX_PDOWN, 1.0f, px, pz, cur_layer, 60.0f);      // el cuerpo cae: lo oyen los demas
-    float tu = ta ? clampf((float)js_t / (float)ta, 0.0f, 1.0f) : 1.0f;
-    tu = tu * tu * (3.0f - 2.0f * tu);                                                   // el giro arranca y termina suave
-    const float L = ta ? 50.0f : 66.0f;
-    float tl = clampf((float)(js_t - ta) / L, 0.0f, 1.0f);
-    tl = tl * tl * (3.0f - 2.0f * tl);
-    const float ds = ta ? 1.35f : 3.2f, de = 1.25f;
-    float d = (ds + (de - ds) * tl);
-    if (STK_ON()) d *= STK_K;
+    if (js_t == 40 && num_players >= 2 && (!net_online || net_local != js_victim)) sfx_play3(SFX_PDOWN, 1.0f, px, pz, cur_layer, 60.0f);      // el cuerpo cae: lo oyen los demas
+    float e = js_t / 7.0f;
+    if (e > 1.0f) e = 1.0f;
+    e *= e;
+    float d = 3.6f + (1.45f - 3.6f) * e;                 // embestida
+    if (STK_ON()) {                                      // acechador: se acerca con los brazos extendidos, te agarra y te mete la cara
+        float t1 = clampf((float)js_t / 14.0f, 0.0f, 1.0f), t2 = clampf((float)(js_t - 14) / 12.0f, 0.0f, 1.0f), t3 = clampf((float)(js_t - 26) / 8.0f, 0.0f, 1.0f);
+        d = 2.5f + (1.7f - 2.5f) * t1 * t1;
+        d += (1.4f - 1.7f) * t2 + (1.2f - 1.4f) * t3;
+        d *= STK_K;
+    }
     sx_ = px + js_dx * d; sz_ = pz + js_dz * d;
     mlayer = cur_layer; mon_y = cur_layer ? SEWER_Y : 0.0f;
     amb_r = 60.0f; light_flick = 1.0f;
-    mon_spd = 0.0f; mon_runf = 0.0f; mon_phase += STK_ON() ? 0.0f : 0.10f;               // casi inmovil, solo respira
-    float jolt = (js_t > ta + 28 && js_t < ta + 36) ? 0.010f : 0.0f;                     // un golpecito corto al gritar, nada mas
-    float pt = STK_ON() ? atan2f(1.72f * STK_K - cam_y, d) : atan2f(0.32f, d - 0.75f);
-    yaw = js_yaw0 + wrap_pi(js_yaw - js_yaw0) * tu + 0.004f * sinf((float)js_t * 0.12f) + js_rand() * jolt;
-    pitch = js_p0 + (pt - js_p0) * tu + 0.003f * sinf((float)js_t * 0.09f) + js_rand() * jolt;
+    if (STK_ON()) {                                      // sin temblor de camara salvo un golpe corto cuando te agarra
+        mon_spd = 0.0f; mon_runf = 0.0f;
+        float hit = (js_t >= 26 && js_t < 32) ? 0.012f : 0.0f;
+        yaw = js_yaw + js_rand() * hit; pitch = atan2f(1.72f * STK_K - cam_y, d) + js_rand() * hit;
+        return;
+    }
+    mon_spd = 3.5f; mon_runf = 1.0f; mon_phase += 0.9f;  // brazos y piernas frenÃ©ticos
+    static float jsy, jsp;                               // temblor de cabeza suavizado y mucho mas chico que antes (0.045 rad -> ~0.012)
+    float sh = (js_t < 8) ? 0.004f : 0.012f;
+    jsy += (js_rand() * sh - jsy) * 0.3f; jsp += (js_rand() * sh - jsp) * 0.3f;
+    yaw = js_yaw + jsy;
+    pitch = atan2f(0.32f, d - 0.75f) + jsp;              // mira hacia su cara
 }
 
 // Suelta la llave que lleva (al caer)
@@ -97457,8 +97667,10 @@ static void render_game_inner(float t, int moving, int near_ladder, int notes)
     for (int i_ = 0; i_ < 6; i_++) { prof_tri[i_] = 0; prof_mk[i_] = 0; } prof_cat = 0;
     occ_last_pl = pl_cur; occ_px_ = px; occ_pz_ = pz; occ_cy_ = cam_y;
         if (state == 1) {                                  // JUMPSCARE
-            gsKit_clear(gsGlobal, BLACK);
-            if (js_t < js_ta + 92) draw_monster(t);                // luego corte a negro, como FNAF
+            u64 bgc = (js_t < 4) ? GS_SETREG_RGBAQ(255, 255, 255, 0x80, 0)
+                    : ((js_t < 100 && ((js_t / 2) & 1)) ? GS_SETREG_RGBAQ(90, 0, 0, 0x80, 0) : BLACK);
+            gsKit_clear(gsGlobal, bgc);
+            if (js_t < 100) draw_monster(t);
         }
         else if (state == 2 && end_alt) {                  // FINAL SECRETO: la luz del Santo Grial
             int a = 900 - state_timer; if (a > 180) a = 180;
@@ -97543,6 +97755,7 @@ static void render_game_inner(float t, int moving, int near_ladder, int notes)
             gsKit_set_primalpha(gsGlobal, BLEND_STD, 0);
             gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
             draw_sewer_water(t);
+            draw_sewer_holes();
             draw_drips(t);
             draw_fog(t);
             draw_spot_overlay();
@@ -101876,7 +102089,7 @@ static void player_post(int notes)
     if (pl_dn[pl_cur]) return;                              // caido: el monstruo ya no lo toca
     float ddx = sx_ - px, ddz = sz_ - pz;
     float catch_r2 = hide_id >= 0 ? (hide_exp ? 7.8f : -1.0f) : (STK_ON() ? 14.4f : 3.6f);      // escondido: solo te alcanza si te vio entrar
-    if (mon_blind_t <= 0.0f && mlayer == cur_layer && !climbing && ddx * ddx + ddz * ddz < catch_r2 && !(STK_ON() && stk_mode == SK_SCARE)) { js_begin(); return; }   // alcance de sus garras (1.9 m)
+    if (mon_blind_t <= 0.0f && mon_clm <= 0.0f && mlayer == cur_layer && !climbing && ddx * ddx + ddz * ddz < catch_r2 && !(STK_ON() && stk_mode == SK_SCARE)) { js_begin(); return; }   // alcance de sus garras (1.9 m)
     if (cur_layer == 1 && !climbing && door_open[DOOR_FINAL] && (px - END_X) * (px - END_X) + (pz - END_Z) * (pz - END_Z) < 1.7f) { state = 2; state_timer = 900; end_alt = 0; }   // te metiste en el circulo verde del pasillo final: FIN
 }
 
@@ -102127,10 +102340,15 @@ int main(void)
                     if (stk_scare_ev) { stk_scare_ev = 0; { float dd_ = sqrtf((sx_ - px) * (sx_ - px) + (sz_ - pz) * (sz_ - pz)); jsc_start(clampf(1.25f - dd_ * 0.05f, 0.55f, 1.15f)); } }       // susto de puerta
                     float edx = sx_ - P[lp].px, edz = sz_ - P[lp].pz, ed = sqrtf(edx * edx + edz * edz);
                     if (frenzy_go) frenzy_go = 0;                                                                                          // (ya suena EVIL)                                 // enloquece: ruge
+                    if (mon_hole_ev) { mon_hole_ev = 0; sfx_play3(SFX_ROAR, 1.0f, sx_, sz_, mlayer, 60.0f); }          // sale de un hueco de la pared
                     if (mon_seen && !ps && !STK_ON()) sfx_play3(SFX_ROAR, 1.0f, sx_, sz_, mlayer, 90.0f);          // te vio: ruge
                     ps = mon_seen; ps_a[mi_] = ps;
                     int bl = mon_blind_t > 0.0f;
-                    if (bl && !pb) sfx_play3(SFX_BLIND, 1.0f, sx_, sz_, mlayer, 70.0f);                                                  // lo cegaste: chilla
+                    if (bl && !pb) sfx_play3(SFX_BLIND, 1.0f, sx_, sz_, mlayer, 70.0f);
+                    {   static float mg_t; static int mg_alt;                                           // lo alumbras con la UV: se queja mientras avanza tapandose los ojos
+                        if (mon_uv_t > 0.1f && !bl) { mg_t -= dt; if (mg_t <= 0.0f) { sfx_play3(SFX_MGR0 + (mg_alt & 1), 1.0f, sx_, sz_, mlayer, 60.0f); mg_alt++; mg_t = 1.1f; } }
+                        else mg_t = 0.0f;
+                    }                                                  // lo cegaste: chilla
                     pb = bl; pb_a[mi_] = pb;
                     if (P[lp].det_up > 0.5f && mlayer == P[lp].cur_layer) {                                    // detector: pitidos mas rapidos cuanto mas cerca
                         int per = ed < 8.0f ? 7 : (ed < 16.0f ? 14 : (ed < 30.0f ? 30 : 0));
