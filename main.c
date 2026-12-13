@@ -5375,7 +5375,7 @@ static const int   gfx_c2[3]    = { 1, 2, 2 };           // "media distancia" = 
 static const int   gfx_seg[3]   = { 16, 20, 24 };          // suavidad del circulo de luz (ALTO: 32 lados bastan, el borde es difuso)
 static const int   gfx_steps[3] = { 3, 4, 4 };
 static const float gfx_reach[3] = { 0.85f, 1.0f, 1.2f };   // alcance de la luz
-enum { SC_MAIN, SC_OPT, SC_PLAY, SC_PAUSE, SC_CTRL, SC_NET, SC_NETIP, SC_NETWAIT, SC_LOBBY, SC_NETLIST, SC_NAME, SC_SKIN, SC_SOLO, SC_SECRET, SC_CABLE, SC_NETCAP, SC_SND, SC_OPTZ, SC_LINK, SC_LANG };
+enum { SC_MAIN, SC_OPT, SC_PLAY, SC_PAUSE, SC_CTRL, SC_NET, SC_NETIP, SC_NETWAIT, SC_LOBBY, SC_NETLIST, SC_NAME, SC_SKIN, SC_SOLO, SC_SECRET, SC_CABLE, SC_NETCAP, SC_SND, SC_OPTZ, SC_LINK, SC_LANG, SC_VIS };
 static int net_online;                  // 1 = partida online en curso (los dos juegos simulan lo mismo)
 static unsigned int game_seed;          // semilla de la partida (los codigos de los candados salen de ella)
 static int net_sel;                     // menu ONLINE
@@ -6838,6 +6838,8 @@ static void fl_push(float x, float y, float z, float ii, float r, float g, float
     if (k < 0) return;
     fl_d2[k] = d2; fire_l[k][0] = x; fire_l[k][1] = y; fire_l[k][2] = z; fire_l[k][3] = ii; fire_l[k][4] = r; fire_l[k][5] = g; fire_l[k][6] = b; fire_l[k][7] = R;
 }
+static int fog2_lv, fog2_on, vis_sel;                        // NIEBLA 2 (estilo Silent Hill 2): 0 NO, 1 LIGERA, 2 DENSA; fog2_on: activa en este cuadro
+static float fog2_s = 1e9f, fog2_inv = 0.0f, fog2_r = 206.0f, fog2_g = 209.0f, fog2_b = 213.0f;   // donde empieza, 1/largo de la rampa, color gris blanquecino
 static float fog_s = 1e9f, fog_inv = 0.0f;                  // NIEBLA: empieza al ~70% del limite de dibujo, tapa la carga del mapa
 static V mk_(float wx, float wy, float wz, const float *c, float emit)
 {
@@ -6959,6 +6961,19 @@ static V mk_(float wx, float wy, float wz, const float *c, float emit)
 static inline V mk(float wx, float wy, float wz, const float *c, float emit)
 {
     V v = mk_(wx, wy, wz, c, emit);
+    if (fog2_on && state != 1 && wy > -2.0f) {             // NIEBLA 2: mezcla por vertice hacia gris blanquecino segun la distancia (profundidad), sin raices ni texturas
+        float t = (v.z - fog2_s) * fog2_inv;
+        if (t > 0.0f) {
+            if (t > 1.0f) t = 1.0f;
+            float f = t * t * (3.0f - 2.0f * t);
+            float hk = 1.18f - 0.045f * wy; if (hk < 0.80f) hk = 0.80f; else if (hk > 1.20f) hk = 1.20f;   // mas densa pegada al suelo; copas y techos altos se ven un poco mas
+            f *= hk; if (f > 0.97f) f = 0.97f;
+            float sr = fog2_r, sg = fog2_g, sb = fog2_b;
+            if (c[0] <= 1.5f && c[1] <= 1.5f && c[2] <= 1.5f) { sr *= (1.0f / 255.0f); sg *= (1.0f / 255.0f); sb *= (1.0f / 255.0f); }
+            v.r += (sr - v.r) * f; v.g += (sg - v.g) * f; v.b += (sb - v.b) * f;
+        }
+        return v;
+    }
     if (state != 1 && v.z > fog_s) {                       // niebla barata: una mezcla lineal por vertice
         float f = (v.z - fog_s) * fog_inv; if (f > 1.0f) f = 1.0f;
         float sr = spec_day ? 140.0f : 4.0f, sg = spec_day ? 192.0f : 6.0f, sb = spec_day ? 236.0f : 18.0f;
@@ -7536,16 +7551,18 @@ static void draw_sewer_water(float t)
 
 
 // ---- Goteras de la alcantarilla: caen gotas del techo, al pegar en el suelo hacen una onda y dejan una mancha humeda que se oscurece con cada gota ----
-#define NDRIP 40
+#define NDRIP 96
 static float dr_x[NDRIP], dr_z[NDRIP], dr_per[NDRIP], dr_ph[NDRIP];
+static unsigned char dr_k[NDRIP];                          // 0 gota al suelo, 1 gota al AGUA del canal, 2 CHORRO fino que cae al agua
 static int dr_n, dr_init;
 static void drips_prepare(void)
 {
     dr_init = 1; dr_n = 0;
     static const float camp[4][4] = { {243.2f, 99.8f, 2.6f, 0.3f}, {249.9f, 96.9f, 3.1f, 1.4f}, {246.9f, 94.6f, 3.7f, 2.2f}, {252.5f, 103.0f, 4.3f, 0.8f} };   // alrededor del campamento
-    for (int i = 0; i < 4; i++) { dr_x[dr_n] = camp[i][0]; dr_z[dr_n] = camp[i][1]; dr_per[dr_n] = camp[i][2]; dr_ph[dr_n] = camp[i][3]; dr_n++; }
-    for (int cz = 0; cz < MH && dr_n < NDRIP; cz++)
-        for (int cx = 0; cx < MW && dr_n < NDRIP; cx++) {
+    for (int i = 0; i < 4; i++) { dr_x[dr_n] = camp[i][0]; dr_z[dr_n] = camp[i][1]; dr_per[dr_n] = camp[i][2]; dr_ph[dr_n] = camp[i][3]; dr_k[dr_n] = 0; dr_n++; }
+    int nfl = 0;
+    for (int cz = 0; cz < MH && nfl < 36; cz++)
+        for (int cx = 0; cx < MW && nfl < 36; cx++) {
             if (map1[cz][cx] != 's') continue;
             unsigned int h = (unsigned int)cx * 73856093u ^ (unsigned int)cz * 19349663u; h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
             if ((h & 15) != 0) continue;
@@ -7553,6 +7570,18 @@ static void drips_prepare(void)
             dr_z[dr_n] = (cz + 0.5f) * CS + ((float)((h >> 12) & 255) / 255.0f - 0.5f) * 2.6f;
             dr_per[dr_n] = 2.2f + (float)((h >> 20) & 15) * 0.17f;
             dr_ph[dr_n] = (float)((h >> 24) & 255) * 0.03f;
+            dr_k[dr_n] = 0; dr_n++; nfl++;
+        }
+    for (int cz = 0; cz < MH && dr_n < NDRIP; cz++)                                    // sobre el agua de los canales: gotas y algun chorro
+        for (int cx = 0; cx < MW && dr_n < NDRIP; cx++) {
+            if (map1[cz][cx] != 'v') continue;
+            unsigned int h = (unsigned int)cx * 83492791u ^ (unsigned int)cz * 2654435761u; h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
+            if ((h & 7) != 0) continue;
+            dr_x[dr_n] = (cx + 0.5f) * CS + ((float)((h >> 4) & 255) / 255.0f - 0.5f) * 2.2f;
+            dr_z[dr_n] = (cz + 0.5f) * CS + ((float)((h >> 12) & 255) / 255.0f - 0.5f) * 2.2f;
+            dr_per[dr_n] = 1.3f + (float)((h >> 20) & 15) * 0.14f;
+            dr_ph[dr_n] = (float)((h >> 24) & 255) * 0.03f;
+            dr_k[dr_n] = (((h >> 8) & 7) == 0) ? 2 : 1;
             dr_n++;
         }
 }
@@ -7585,26 +7614,61 @@ static void draw_drips(float t)
     if (cur_layer != 1 || climbing || spec_day) return;
     if (!dr_init) drips_prepare();
     static const float white[3] = { 1.0f, 1.0f, 1.0f };
-    const float lim = fminf(draw_lim, 22.0f * rd_k), H0 = 5.9f, TF = 0.95f, G = 2.0f * H0 / (TF * TF);
-    const float fy = SEWER_Y + 0.014f;
+    const float lim = fminf(draw_lim, 22.0f * rd_k), G = 2.0f * 5.9f / (0.95f * 0.95f);
     float zb_old = z_bias_k;
     for (int i = 0; i < dr_n; i++) {
         float ex = dr_x[i] - px, ez = dr_z[i] - pz;
         if (ex * ex + ez * ez > lim * lim || !in_view(dr_x[i], dr_z[i], 1.2f, lim)) continue;
+        const int kind = dr_k[i];
+        const float top = SEWER_Y + 6.0f;
+        const float ys = kind ? SEWER_Y - WATER_SURF + 0.012f * sinf(t * 1.7f + dr_x[i] * 1.9f + dr_z[i] * 0.6f) : SEWER_Y + 0.014f;   // donde pega: el piso o la superficie del agua
+        const float TF = sqrtf(2.0f * (top - ys) / G);                      // lo que tarda la gota en caer hasta ahi
         float cyc = fmodf(t + dr_ph[i], dr_per[i]);
         float age = cyc < TF ? cyc + (dr_per[i] - TF) : cyc - TF;          // segundos desde la ultima gota que cayo
+        if (kind == 2) age = fmodf(t * 1.1f + dr_ph[i], 0.9f);              // el chorro golpea sin parar: ondas continuas
         z_bias_k = 1.02f;
-        { float bump = age < 1.6f ? 1.0f - age / 1.6f : 0.0f;               // mancha humeda: siempre un poco, mas oscura justo despues de cada gota
-          drip_disc(dr_x[i], dr_z[i], fy, 0.30f + 0.14f * bump, 6.0f, 9.0f, 7.0f, (int)(30.0f + 40.0f * bump)); }
-        if (age < 1.0f) {                                                    // onda que se expande
-            float u = age / 1.0f;
-            drip_ring(dr_x[i], dr_z[i], fy + 0.004f, 0.05f + 0.55f * u, 0.12f + 0.62f * u, 150.0f, 175.0f, 160.0f, (int)(64.0f * (1.0f - u)));
-            if (age > 0.18f) { float u2 = (age - 0.18f) / 0.82f; drip_ring(dr_x[i], dr_z[i], fy + 0.004f, 0.03f + 0.32f * u2, 0.08f + 0.38f * u2, 150.0f, 175.0f, 160.0f, (int)(44.0f * (1.0f - u2))); }
+        if (!kind) {
+            float bump = age < 1.6f ? 1.0f - age / 1.6f : 0.0f;             // mancha humeda: siempre un poco, mas oscura justo despues de cada gota
+            drip_disc(dr_x[i], dr_z[i], ys, 0.30f + 0.14f * bump, 6.0f, 9.0f, 7.0f, (int)(30.0f + 40.0f * bump));
         }
+        const float rs = kind == 2 ? 1.5f : (kind ? 1.25f : 1.0f);          // en el agua las ondas son mas amplias
+        const float ag = kind == 2 ? 0.9f : 1.0f;
+        if (age < ag) {                                                      // ondas que se expanden
+            float u = age / ag;
+            drip_ring(dr_x[i], dr_z[i], ys + 0.004f, (0.05f + 0.55f * u) * rs, (0.12f + 0.62f * u) * rs, 150.0f, 185.0f, 170.0f, (int)((kind ? 78.0f : 64.0f) * (1.0f - u)));
+            if (age > 0.18f * ag) { float u2 = (age - 0.18f * ag) / (0.82f * ag); drip_ring(dr_x[i], dr_z[i], ys + 0.004f, (0.03f + 0.32f * u2) * rs, (0.08f + 0.38f * u2) * rs, 150.0f, 185.0f, 170.0f, (int)((kind ? 56.0f : 44.0f) * (1.0f - u2))); }
+            if (kind && age > 0.40f * ag) { float u3 = (age - 0.40f * ag) / (0.60f * ag); drip_ring(dr_x[i], dr_z[i], ys + 0.004f, (0.02f + 0.20f * u3) * rs, (0.06f + 0.24f * u3) * rs, 170.0f, 200.0f, 185.0f, (int)(40.0f * (1.0f - u3))); }
+        }
+        if (kind == 2) drip_disc(dr_x[i], dr_z[i], ys + 0.006f, 0.16f + 0.05f * sinf(t * 17.0f + dr_ph[i]), 190.0f, 205.0f, 205.0f, 70);     // espuma donde cae
         z_bias_k = zb_old; water_mode = 0;
-        if (cyc < TF) {                                                      // la gota cayendo (se estira al ir mas rapido)
-            float y = SEWER_Y + 6.0f - 0.5f * G * cyc * cyc;
-            if (y > SEWER_Y + 0.03f) {
+        if (kind && age < 0.30f) {                                          // salpicadura: gotitas que saltan al caer y se abren
+            for (int k = 0; k < 4; k++) {
+                float an = (float)k * 1.5708f + dr_ph[i] * 3.0f, rr = 0.20f * age * (1.0f + 0.4f * (float)(k & 1)), yy = ys + 0.95f * age - 3.4f * age * age;
+                if (yy < ys) continue;
+                float cx2 = dr_x[i] + cosf(an) * rr, cz2 = dr_z[i] + sinf(an) * rr, sz = 0.022f;
+                V a = mk(cx2 - rx * sz, yy, cz2 - rz * sz, white, 0.55f), b = mk(cx2 + rx * sz, yy, cz2 + rz * sz, white, 0.55f);
+                V c = mk(cx2 + rx * sz, yy + 0.05f, cz2 + rz * sz, white, 0.55f), d = mk(cx2 - rx * sz, yy + 0.05f, cz2 - rz * sz, white, 0.55f);
+                V *q[4] = { &a, &b, &c, &d };
+                for (int m = 0; m < 4; m++) { q[m]->r *= 200.0f; q[m]->g *= 225.0f; q[m]->b *= 240.0f; }
+                tri_cam(a, b, c); tri_cam(a, c, d);
+            }
+        }
+        if (kind == 2) {                                                     // CHORRO: hilo fino de agua desde el techo hasta el canal, con brillo que baja
+            float w = 0.035f + 0.008f * sinf(t * 9.0f + dr_ph[i]);
+            water_mode = 70;
+            for (int sgm = 0; sgm < 6; sgm++) {
+                float y0 = ys + (top - ys) * (float)sgm / 6.0f, y1 = ys + (top - ys) * (float)(sgm + 1) / 6.0f;
+                float sh = 0.75f + 0.25f * sinf(t * 7.0f - (float)sgm * 1.7f + dr_ph[i]);        // la luz corre hacia abajo
+                V a = mk(dr_x[i] - rx * w, y0, dr_z[i] - rz * w, white, 0.5f), b = mk(dr_x[i] + rx * w, y0, dr_z[i] + rz * w, white, 0.5f);
+                V c = mk(dr_x[i] + rx * w, y1, dr_z[i] + rz * w, white, 0.5f), d = mk(dr_x[i] - rx * w, y1, dr_z[i] - rz * w, white, 0.5f);
+                V *q[4] = { &a, &b, &c, &d };
+                for (int m = 0; m < 4; m++) { q[m]->r *= 170.0f * sh; q[m]->g *= 200.0f * sh; q[m]->b *= 220.0f * sh; }
+                tri_cam(a, b, c); tri_cam(a, c, d);
+            }
+            water_mode = 0;
+        } else if (cyc < TF) {                                              // la gota cayendo (se estira al ir mas rapido)
+            float y = top - 0.5f * G * cyc * cyc;
+            if (y > ys + 0.03f) {
                 float len = 0.07f + 0.10f * (cyc / TF);
                 V a = mk(dr_x[i] - rx * 0.022f, y, dr_z[i] - rz * 0.022f, white, 0.55f), b = mk(dr_x[i] + rx * 0.022f, y, dr_z[i] + rz * 0.022f, white, 0.55f);
                 V c = mk(dr_x[i] + rx * 0.022f, y + len, dr_z[i] + rz * 0.022f, white, 0.55f), d = mk(dr_x[i] - rx * 0.022f, y + len, dr_z[i] - rz * 0.022f, white, 0.55f);
@@ -9803,7 +9867,7 @@ static void draw_stalker(void)
     for (int i = 0; i < 8; i++) tf_id(&P[i]);                   // 0 cuerpo 1 cabeza 2 brazoR sup 3 brazoR inf 4 brazoL sup 5 brazoL inf 6 piernaR 7 piernaL
     // ---- cabeza ----
     {   float R1[9], R2[9], R3[9];
-        rot_roll(R1, side * 0.30f * lean + 0.06f * sinf(ph * 0.5f) * (1.0f - lean) + cr * (0.38f * sinf(ph * 0.5f + 1.0f) + 0.12f * sinf(ph * 3.3f)));   // cabeza ladeada con tics
+        rot_roll(R1, side * 0.30f * lean + 0.06f * sinf(ph * 0.5f) * (1.0f - lean) + cr * (0.38f * sinf(ph * 0.5f + 1.0f) + 0.12f * sinf(ph * 3.3f)) + (scare ? 0.07f * g1 * sinf(ph) : 0.0f));   // cabeza ladeada con tics
         rot_pitch(R2, 0.10f + 0.35f * cov - 0.10f * lean + 0.25f * g3 - 0.62f * cr + 0.07f * cr * sinf(ph * 2.7f));   // al correr sube la cara para clavarte la mirada
         for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) R3[i * 3 + j] = R1[i * 3] * R2[j] + R1[i * 3 + 1] * R2[3 + j] + R1[i * 3 + 2] * R2[6 + j];
         tf_rot(&P[1], R3, stk_piv[1], 1.0f);
@@ -9972,7 +10036,9 @@ static void draw_monster(float t)
 
     float mm = clampf(mon_spd * 0.8f, 0.0f, 1.0f);
     float sway  = (0.05f + 0.11f * mon_runf) * mm * sinf(mon_phase + 0.3f);          // el torso se escora al cargar el peso
-    float twist = (0.10f + 0.14f * mon_runf) * mm * sinf(mon_phase + 0.5f);   // hombros y caderas giran en contra
+    float twist = (0.10f + 0.14f * mon_runf) * mm * sinf(mon_phase + 0.5f);
+    if (state == 1) { sway *= 0.35f; twist *= 0.35f; }                       /* en el susto la cabeza casi no se bambolea */
+    //   // hombros y caderas giran en contra
     static float w[MON_NV][3];
     for (int i = 0; i < MON_NV; i++) {
         float y = mon_v[i][1], z = mon_v[i][2];
@@ -10335,13 +10401,15 @@ static int glow_z(float czv, float rad)
 // parado, ~1.7 caminando, ~2.3 corriendo), empuja el dibujo de la niebla hacia los lados (se acumula un borde mas denso) y se va cerrando sola en ~4-5 s:
 // delante ves el hueco, detras queda el rastro que se cierra. Solo depende de la POSICION y la VELOCIDAD del jugador, no de la camara.
 // No hay particulas ni volumen: solo ~2 triangulos por celda a la vista, sin mezcla doble (una capa).
-#define FG_N 34
+#define FG_N 30
 #define FG_S 0.5f
 #define FG_TM 96
 #define FAR_N 30                                  // capa lejana: 30 x 30 celdas de 2.5 m = 75 m
 #define FAR_S 2.5f
 #define FOGR 36.0f                                // alcance de la niebla (m)
-static int fog_lv = 2;                              // 0 NO, 1 PRUEBA (solo alrededor del cartel del inicio), 2 COMPLETA (todo el mapa)
+#define UP_N 18                                   // jirones altos (volumen): 18 x 18 celdas de 2.5 m
+#define UPR 21.0f                                 // hasta 21 m de ti
+static int fog_lv = 0;                              // 0 NO, 1 PRUEBA (solo alrededor del cartel del inicio), 2 COMPLETA (todo el mapa)
 static unsigned char fog_nz[64 * 64];               // ruido tileable (se genera una vez)
 static unsigned char fog_out[MH][MW];               // 1 = celda al aire libre (sin casas ni paredes): ahi si hay niebla
 static int fog_init;
@@ -10375,7 +10443,7 @@ static void fog_tick(float dt)                       // 20 Hz: envejece el rastr
     for (int k = 0; k < fog_tn; k++) fog_ta[k] += dt;
     while (fog_tn > 0) { int tail = (fog_th - fog_tn + FG_TM) % FG_TM; if (fog_ta[tail] < fog_tT[tail]) break; fog_tn--; }      // se borran las que ya cerraron
     float ex = px - fog_lx, ez = pz - fog_lz;
-    if ((ex * ex + ez * ez > 0.25f * 0.25f || fog_tn == 0) && !(cur_layer != 0 || climbing)) {
+    if ((ex * ex + ez * ez > 0.25f * 0.25f || fog_tn == 0) && !(cur_layer != 0 || climbing || cam_y > 2.2f)) {          // volando alto (espectador) no deja rastro
         int k = fog_th; fog_th = (fog_th + 1) % FG_TM; if (fog_tn < FG_TM) fog_tn++;
         fog_tx[k] = px; fog_tz[k] = pz; fog_ta[k] = 0.0f; fog_tr[k] = 0.36f + 0.05f * sp; fog_tT[k] = 1.5f + 0.15f * sp; fog_ts[k] = 1.0f;
         fog_lx = px; fog_lz = pz;
@@ -10437,8 +10505,10 @@ static void draw_fog(float t)
     const float o1u = tt * 0.058f, o1v = tt * 0.034f, o2u = -tt * 0.030f, o2v = tt * 0.046f;      // deriva mas viva: la niebla se nota moverse
     static float vsx[FG_N][FG_N], vsy[FG_N][FG_N], vcz[FG_N][FG_N], va[FG_N][FG_N], vr[FG_N][FG_N], vg[FG_N][FG_N], vb[FG_N][FG_N];
     static int vz[FG_N][FG_N];
-    for (int pass = 0; pass < 2; pass++) {       // pase 0: malla fina junto al jugador (interactiva); pase 1: capa lejana gruesa que cubre todo lo que se renderiza (sin interaccion)
-    const float FS = pass ? FAR_S : FG_S; const int NN = pass ? FAR_N : FG_N;
+    const float tanH = (float)W * 0.5f / FOCAL;
+    const int fr_cull = (cpitch > 0.82f && cam_y < 4.0f);                                   // mirando mas o menos al frente: los vertices fuera de la pantalla ni se calculan
+    for (int pass = 0; pass < 3; pass++) {       // pase 0: malla fina junto al jugador (interactiva); pase 1: capa lejana gruesa (sin interaccion); pase 2: jirones altos que dan volumen
+    const float FS = pass ? FAR_S : FG_S; const int NN = (pass == 2) ? UP_N : (pass ? FAR_N : FG_N);
     const int gxp = pass ? (int)floorf(px / FS) - NN / 2 : gx0, gzp = pass ? (int)floorf(pz / FS) - NN / 2 : gz0;
     float wob_c[FG_N], wob_r[FG_N];
     for (int i = 0; i < NN; i++) { wob_c[i] = 1.4f * sinf(t * 0.13f + (float)(gzp + i) * 0.37f * FS / FG_S); wob_r[i] = 1.4f * sinf(t * 0.11f + (float)(gxp + i) * 0.31f * FS / FG_S); }
@@ -10449,7 +10519,9 @@ static void draw_fog(float t)
             float wx = (float)(gxp + i) * FS, wz = (float)(gzp + j) * FS;
             va[j][i] = 0.0f; vcz[j][i] = -1.0f;
             float ddx = wx - px, ddz = wz - pz, dist = sqrtf(ddx * ddx + ddz * ddz);
-            float ed = pass ? clampf((dist - 5.0f) * (1.0f / 3.0f), 0.0f, 1.0f) * clampf((FOGR - dist) * (1.0f / 8.0f), 0.0f, 1.0f) : clampf((8.0f - dist) * (1.0f / 3.0f), 0.0f, 1.0f);                  // borde de la malla
+            if (fr_cull) { float czh = ddx * fx + ddz * fz, cxh = ddx * rx + ddz * rz; if (czh < -3.0f || fabsf(cxh) > (czh > 0.0f ? czh : 0.0f) * tanH * 1.3f + 5.0f) continue; }
+            float ed = (pass == 2) ? clampf((UPR - dist) * (1.0f / 6.0f), 0.0f, 1.0f) * clampf((dist - 1.8f) * (1.0f / 2.5f), 0.0f, 1.0f)
+                     : (pass ? clampf((dist - 4.5f) * (1.0f / 2.5f), 0.0f, 1.0f) * clampf((FOGR - dist) * (1.0f / 8.0f), 0.0f, 1.0f) : clampf((7.0f - dist) * (1.0f / 2.5f), 0.0f, 1.0f));                  // borde de la malla
             if (fog_lv == 1) { float zx = wx - MAPB_X, zz_ = wz - MAPB_Z, zd = sqrtf(zx * zx + zz_ * zz_); ed *= clampf((26.0f - zd) * (1.0f / 8.0f), 0.0f, 1.0f); }   // PRUEBA: solo cerca del cartel
             // un vertice sin niebla (ralo, dentro de una pared o fuera del borde) NO descarta el cuadro: queda con alfa 0 y la niebla se desvanece hasta el (antes se cortaba recto y formaba un circulo)
             int live = (ed > 0.0f);
@@ -10462,14 +10534,21 @@ static void draw_fog(float t)
             d = 0.62f * n1 + 0.38f * n2;
             d = clampf((d - 0.22f) * (1.0f / 0.36f), 0.0f, 1.0f); d = d * d * (3.0f - 2.0f * d);     // capa gruesa con zonas ralas y zonas densas
             d *= 1.0f + (pass ? 0.0f : fg_rim[j][i]);
-            float hole = clampf((dist - 0.9f) * (1.0f / 2.0f), 0.0f, 1.0f);                  // nunca tapa la camara
+            float hole = (cam_y > 2.2f) ? 1.0f : clampf((dist - 0.9f) * (1.0f / 2.0f), 0.0f, 1.0f);   // nunca tapa la camara (volando alto no hace falta el hueco)
             float enz = fog_noise(wx * 1.1f + 3.0f, wz * 1.1f + 7.0f);                         // ruido fino: el borde del hueco sale irregular, no redondo
-            hf = clampf((cl - 0.30f + (0.5f - enz) * 0.55f) * 2.6f, 0.0f, 1.0f);
-            a = 100.0f * d * (1.0f - hf) * ed * hole * (spec_day ? 0.85f : 1.0f);
-            if (a > 88.0f) a = 88.0f;                                                      // nunca opaca del todo: se siguen viendo los objetos del suelo
+            hf = clampf((cl - 0.12f + (0.5f - enz) * 0.30f) * 1.5f, 0.0f, 1.0f);              // borde del hueco mas ancho y suave: se funde con la niebla de alrededor
+            hf = hf * hf * (3.0f - 2.0f * hf);
+            a = 64.0f * d * (1.0f - hf) * ed * hole * (spec_day ? 0.85f : 1.0f);              // mas transparente que antes (100 -> 64)
+            if (a > 54.0f) a = 54.0f;                                                      // nunca opaca del todo: se siguen viendo los objetos del suelo
+            if (pass == 2) {                                                               // jirones altos: otra deriva (en sentido contrario) y otra escala, mas ralos
+                float m1 = fog_noise(su * 0.62f - o1v * 1.4f + 31.0f, sv * 0.62f + o2u * 1.6f + 5.0f), m2 = fog_noise(su * 1.4f + o2v * 1.2f + 53.0f, sv * 1.4f - o1u * 1.1f + 71.0f);
+                d = clampf((0.65f * m1 + 0.35f * m2 - 0.34f) * (1.0f / 0.34f), 0.0f, 1.0f); d = d * d * (3.0f - 2.0f * d);
+                hf = 0.0f; a = 30.0f * d * ed * (spec_day ? 0.85f : 1.0f); if (a > 26.0f) a = 26.0f;
+            }
             if (a < 1.5f) a = 0.0f;
             }
-            float wy = fy + 0.07f + (0.34f + 0.10f * sinf(t * 0.9f + wx * 0.55f + wz * 0.41f)) * d * (1.0f - hf);   // volumen: donde es densa se alza en bultos que suben y bajan despacio                                 // donde es densa sube un poco: no es un plano liso
+            float wy = (pass == 2) ? fy + 0.50f + (0.60f + 0.20f * sinf(t * 0.5f + wx * 0.30f + wz * 0.27f)) * d
+                                   : fy + 0.07f + (0.34f + 0.10f * sinf(t * 0.9f + wx * 0.55f + wz * 0.41f)) * d * (1.0f - hf);   // volumen: donde es densa se alza en bultos que suben y bajan despacio                                 // donde es densa sube un poco: no es un plano liso
             float pdx = ddx + (pass ? 0.0f : fg_dx[j][i]) * 0.7f, pdz = ddz + (pass ? 0.0f : fg_dz[j][i]) * 0.7f;               // la propia malla se desplaza hacia afuera
             float cy0 = wy - cam_y, cz0 = pdx * fx + pdz * fz, cxv = pdx * rx + pdz * rz;
             float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
@@ -28050,6 +28129,13 @@ static void lights_prepare(void)
         { float vs = (50.0f - dd) / 15.0f; if (vs > 1.0f) vs = 1.0f; if (vs > fire_vis) fire_vis = vs; }
     }
     fog_s = draw_lim * 0.68f; fog_inv = 1.0f / (draw_lim * 0.30f + 0.001f);      // niebla: llena justo antes del limite
+    fog2_on = (fog2_lv > 0 && cur_layer == 0 && !climbing && state != 1);
+    if (fog2_on) {                                                               // NIEBLA 2: arranca cerca y casi tapa todo antes del limite de dibujo (los lejanos desaparecen)
+        float n0 = fog2_lv == 2 ? 3.0f : 7.0f, f1 = draw_lim * (fog2_lv == 2 ? 0.60f : 0.92f);
+        if (f1 < n0 + 8.0f) f1 = n0 + 8.0f;
+        fog2_s = n0; fog2_inv = 1.0f / (f1 - n0);
+        if (spec_day) { fog2_r = 206.0f; fog2_g = 209.0f; fog2_b = 213.0f; } else { fog2_r = 50.0f; fog2_g = 54.0f; fog2_b = 61.0f; }
+    }
 }
 
 // ---------------- Luz de la linterna del otro jugador ----------------
@@ -28242,30 +28328,90 @@ static void draw_glows(float t)
 
 // ---------------- IA del monstruo (BFS) ----------------
 // ---------------- Huecos grandes en las paredes de la alcantarilla: de ahi puede salir el monstruo (25% cada vez que pasas cerca) ----------------
-#define NSHOLE 16
+#define NSHOLE 24
 static float sh_x[NSHOLE], sh_z[NSHOLE], sh_nx[NSHOLE], sh_nz[NSHOLE], sh_cd = 20.0f;
 static int sh_n, sh_built, sh_arm[NSHOLE], sh_roll, mon_hole_ev;
+static int sh_open(int cx, int cz) { return cx >= 0 && cz >= 0 && cx < MW && cz < MH && cell_info(map1[cz][cx], 1).kind != 2; }
 static void sewer_holes_build(void)
 {
-    sh_built = 1; sh_n = 0;
-    for (int cz = 1; cz < MH - 1 && sh_n < NSHOLE; cz++)
-        for (int cx = 1; cx < MW - 1 && sh_n < NSHOLE; cx++) {
-            if (map1[cz][cx] != 's') continue;
-            for (int d = 0; d < 4; d++) {
-                int nx = cx + (d == 2) - (d == 3), nz = cz + (d == 1) - (d == 0);
-                if (cell_info(map1[nz][nx], 1).kind != 2) continue;
-                if (hash2(cx * 7 + d, cz * 13 + 5) % 23 != 0) continue;
+    // 1) region de cada celda: CUARTO = zona ancha (>= 16 de 25 celdas abiertas en 5x5), conectada; PASILLO = tramo recto (misma columna o fila)
+    static short reg[MH][MW]; static short qx[MH * MW], qz[MH * MW];
+    static unsigned char room[MH][MW];
+    int nreg = 0;
+    for (int z = 0; z < MH; z++) for (int x = 0; x < MW; x++) {
+        reg[z][x] = -1; room[z][x] = 0;
+        if (!sh_open(x, z)) continue;
+        int n = 0; for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) n += sh_open(x + dx, z + dz);
+        room[z][x] = (n >= 16);
+    }
+    for (int z = 0; z < MH; z++) for (int x = 0; x < MW; x++) {                                         // cuartos: componentes conexos de celdas anchas
+        if (!room[z][x] || reg[z][x] >= 0) continue;
+        int h = 0, t = 0; qx[t] = (short)x; qz[t++] = (short)z; reg[z][x] = (short)nreg;
+        while (h < t) {
+            int cx = qx[h], cz = qz[h++];
+            for (int k = 0; k < 4; k++) { int nx = cx + (k == 0) - (k == 1), nz = cz + (k == 2) - (k == 3);
+                if (nx < 0 || nz < 0 || nx >= MW || nz >= MH || !room[nz][nx] || reg[nz][nx] >= 0) continue;
+                reg[nz][nx] = (short)nreg; qx[t] = (short)nx; qz[t++] = (short)nz; }
+        }
+        nreg++;
+    }
+    const int nroom = nreg;
+    for (int x = 0; x < MW; x++) {                                                                       // pasillos verticales (corren a lo largo de z)
+        int cur = -1;
+        for (int z = 0; z < MH; z++) {
+            int ok = sh_open(x, z) && !room[z][x] && sh_open(x, z - 1) && sh_open(x, z + 1) && !(sh_open(x - 1, z) && sh_open(x + 1, z)) && !(sh_open(x - 1, z) && !sh_open(x + 1, z) && 0);
+            if (ok && reg[z][x] < 0) { if (cur < 0) cur = nreg++; reg[z][x] = (short)cur; } else if (!ok) cur = -1;
+        }
+    }
+    for (int z = 0; z < MH; z++) {                                                                       // pasillos horizontales
+        int cur = -1;
+        for (int x = 0; x < MW; x++) {
+            int ok = sh_open(x, z) && !room[z][x] && sh_open(x - 1, z) && sh_open(x + 1, z) && !(sh_open(x, z - 1) && sh_open(x, z + 1));
+            if (ok && reg[z][x] < 0) { if (cur < 0) cur = nreg++; reg[z][x] = (short)cur; } else if (!ok) cur = -1;
+        }
+    }
+    // 2) candidatos: solo paredes de verdad (el muro tiene muro a ambos lados y detras: NUNCA un pilar) con pasillo / cuarto libre a lo largo
+    static float cx_[2048], cz_[2048], cnx[2048], cnz[2048]; static unsigned int ch_[2048]; static short cr_[2048]; static unsigned char cu_[2048];
+    int nc = 0;
+    for (int cz = 1; cz < MH - 1 && nc < 2048; cz++)
+        for (int cx = 1; cx < MW - 1 && nc < 2048; cx++) {
+            if (map1[cz][cx] != 's' || reg[cz][cx] < 0) continue;
+            for (int d = 0; d < 4 && nc < 2048; d++) {
+                int dx = (d == 2) - (d == 3), dz = (d == 1) - (d == 0);            // hacia la pared
+                int wx = cx + dx, wz = cz + dz;
+                if (sh_open(wx, wz)) continue;
+                int tx = dz ? 1 : 0, tz = dx ? 1 : 0;                              // a lo largo de la pared
+                if (sh_open(wx + tx, wz + tz) || sh_open(wx - tx, wz - tz)) continue;        // pared continua (un pilar tiene hueco a los lados)
+                if (sh_open(wx + dx, wz + dz) || sh_open(wx + dx + tx, wz + dz + tz) || sh_open(wx + dx - tx, wz + dz - tz)) continue;   // y es gruesa
+                if (!sh_open(cx + tx, cz + tz) || !sh_open(cx - tx, cz - tz)) continue;      // no en una esquina
+                if (!sh_open(cx + tx, cz + tz) || cell_info(map1[cz + tz][cx + tx], 1).kind == 2) continue;
                 float hx = (d == 2) ? (float)(cx + 1) * CS : ((d == 3) ? (float)cx * CS : ((float)cx + 0.5f) * CS);
                 float hz = (d == 1) ? (float)(cz + 1) * CS : ((d == 0) ? (float)cz * CS : ((float)cz + 0.5f) * CS);
-                float nxx = (d == 2) ? -1.0f : ((d == 3) ? 1.0f : 0.0f), nzz = (d == 1) ? -1.0f : ((d == 0) ? 1.0f : 0.0f);
-                int ok = 1;
-                for (int k = 0; k < sh_n; k++) { float ex = sh_x[k] - hx, ez = sh_z[k] - hz; if (ex * ex + ez * ez < 14.0f * 14.0f) ok = 0; }
-                for (int k = 0; k < NMH; k++) { float ex = (manholes[k][0] + 0.5f) * CS - hx, ez = (manholes[k][1] + 0.5f) * CS - hz; if (ex * ex + ez * ez < 10.0f * 10.0f) ok = 0; }
-                if (!ok) continue;
-                sh_x[sh_n] = hx; sh_z[sh_n] = hz; sh_nx[sh_n] = nxx; sh_nz[sh_n] = nzz; sh_arm[sh_n] = 0; sh_n++;
-                break;
+                int bad = 0;
+                for (int k = 0; k < NMH; k++) { float ex = (manholes[k][0] + 0.5f) * CS - hx, ez = (manholes[k][1] + 0.5f) * CS - hz; if (ex * ex + ez * ez < 10.0f * 10.0f) bad = 1; }
+                if (bad) continue;
+                cx_[nc] = hx; cz_[nc] = hz; cnx[nc] = (d == 2) ? -1.0f : ((d == 3) ? 1.0f : 0.0f); cnz[nc] = (d == 1) ? -1.0f : ((d == 0) ? 1.0f : 0.0f);
+                ch_[nc] = hash2(cx * 7 + d, cz * 13 + 5); cr_[nc] = reg[cz][cx]; cu_[nc] = 0; nc++;
             }
         }
+    // 3) elige: como maximo 2 por cuarto / pasillo (los de menos hash primero), separados 14 m; algunos pasillos solo llevan 1
+    static unsigned char cnt[MH * MW / 2];
+    for (int i = 0; i < nreg && i < (int)sizeof(cnt); i++) cnt[i] = 0;
+    sh_built = 1; sh_n = 0;
+    while (sh_n < NSHOLE) {
+        int best = -1;
+        for (int i = 0; i < nc; i++) {
+            if (cu_[i] || (int)cr_[i] >= (int)sizeof(cnt)) continue;
+            unsigned int hr = hash2(cr_[i], 777) % 3u; int cap = (cr_[i] < nroom) ? 2 : (int)hr;      // cuarto: hasta 2; pasillo: 0, 1 o 2
+            if (cnt[cr_[i]] >= cap) continue;
+            int ok = 1; for (int k = 0; k < sh_n; k++) { float ex = sh_x[k] - cx_[i], ez = sh_z[k] - cz_[i]; if (ex * ex + ez * ez < 14.0f * 14.0f) { ok = 0; break; } }
+            if (!ok) continue;
+            if (best < 0 || ch_[i] < ch_[best]) best = i;
+        }
+        if (best < 0) break;
+        cu_[best] = 1; cnt[cr_[best]]++;
+        sh_x[sh_n] = cx_[best]; sh_z[sh_n] = cz_[best]; sh_nx[sh_n] = cnx[best]; sh_nz[sh_n] = cnz[best]; sh_arm[sh_n] = 0; sh_n++;
+    }
 }
 static void draw_sewer_holes(void)
 {
@@ -28276,18 +28422,22 @@ static void draw_sewer_holes(void)
     for (int i = 0; i < sh_n; i++) {
         if (!in_view(sh_x[i], sh_z[i], 3.0f, fminf(draw_lim, 26.0f))) continue;
         const float x = sh_x[i], z = sh_z[i], nx = sh_nx[i], nz = sh_nz[i], a = atan2f(nx, nz);
-        box_rot(x + nx * 0.04f, z + nz * 0.04f, a, 0, 0, 1.45f, 0.03f, fy, fy + 2.9f, blk, 0.0f);                 // la oscuridad del hueco
-        box_rot(x + nx * 0.04f, z + nz * 0.04f, a, 0, 0, 0.9f, 0.03f, fy + 2.9f, fy + 3.2f, blk, 0.0f);
-        box_rot(x + nx * 0.13f, z + nz * 0.13f, a, 0, 0, 1.85f, 0.12f, fy + 3.2f, fy + 3.55f, stone, 0.0f);        // dintel
-        box_rot(x + nx * 0.13f, z + nz * 0.13f, a, -1.65f, 0, 0.22f, 0.12f, fy, fy + 3.2f, stone, 0.0f);          // jambas
-        box_rot(x + nx * 0.13f, z + nz * 0.13f, a,  1.65f, 0, 0.22f, 0.12f, fy, fy + 3.2f, stone, 0.0f);
-        box_rot(x + nx * 0.13f, z + nz * 0.13f, a, -1.15f, 0, 0.30f, 0.12f, fy + 2.7f, fy + 3.2f, stoneD, 0.0f);    // esquinas rotas
-        box_rot(x + nx * 0.13f, z + nz * 0.13f, a,  1.15f, 0, 0.30f, 0.12f, fy + 2.7f, fy + 3.2f, stoneD, 0.0f);
-        for (int k = 0; k < 3; k++) {                                                                             // escombros y marcas de garras
+        // GRUTA fina (sin marco grueso): el hueco por donde pasa el monstruo, con el borde irregular y delgado, mas alto en el centro
+        box_rot(x + nx * 0.03f, z + nz * 0.03f, a, 0, 0, 1.15f, 0.02f, fy, fy + 2.25f, blk, 0.0f);                  // oscuridad: parte baja
+        box_rot(x + nx * 0.03f, z + nz * 0.03f, a, 0, 0, 0.62f, 0.02f, fy + 2.25f, fy + 2.62f, blk, 0.0f);          // y la corona mas alta al centro
+        unsigned int hg = hash2(i * 53 + 7, 1717);
+        float ja = 2.05f + (float)(hg & 15u) * 0.017f, jb = 2.05f + (float)((hg >> 4) & 15u) * 0.017f;               // las jambas no miden lo mismo
+        box_rot(x + nx * 0.05f, z + nz * 0.05f, a, -1.21f, 0, 0.07f, 0.045f, fy, fy + ja, stoneD, 0.0f);
+        box_rot(x + nx * 0.05f, z + nz * 0.05f, a,  1.21f, 0, 0.07f, 0.045f, fy, fy + jb, stoneD, 0.0f);
+        box_rot(x + nx * 0.05f, z + nz * 0.05f, a, -0.88f, 0, 0.30f, 0.045f, fy + 2.25f, fy + 2.33f, stoneD, 0.0f);   // hombros
+        box_rot(x + nx * 0.05f, z + nz * 0.05f, a,  0.88f, 0, 0.30f, 0.045f, fy + 2.25f, fy + 2.33f, stoneD, 0.0f);
+        box_rot(x + nx * 0.05f, z + nz * 0.05f, a, -0.63f, 0, 0.05f, 0.045f, fy + 2.30f, fy + 2.66f, stoneD, 0.0f);   // escalon hacia la corona
+        box_rot(x + nx * 0.05f, z + nz * 0.05f, a,  0.63f, 0, 0.05f, 0.045f, fy + 2.30f, fy + 2.66f, stoneD, 0.0f);
+        box_rot(x + nx * 0.05f, z + nz * 0.05f, a, 0.0f, 0, 0.68f, 0.045f, fy + 2.62f, fy + 2.70f, stoneD, 0.0f);     // borde de la corona
+        for (int k = 0; k < 2; k++) {                                                                               // un par de piedritas caidas
             unsigned int h = hash2(i * 31 + k, 4401 + k);
-            float lx = ((float)(h & 255u) / 255.0f - 0.5f) * 2.4f, lz = 0.35f + (float)((h >> 8) & 127u) / 127.0f * 0.7f, sz = 0.10f + (float)((h >> 16) & 15u) * 0.012f;
-            box_rot(x + nx * lz, z + nz * lz, a, lx, 0, sz, sz, fy, fy + sz * 1.6f, stoneD, 0.0f);
-            box_rot(x + nx * 0.18f, z + nz * 0.18f, a, 1.95f + 0.12f * (float)k, 0, 0.012f, 0.012f, fy + 0.9f, fy + 1.9f, claw, 0.0f);
+            float lx = ((float)(h & 255u) / 255.0f - 0.5f) * 2.2f, lz = 0.30f + (float)((h >> 8) & 127u) / 127.0f * 0.5f, sz = 0.06f + (float)((h >> 16) & 15u) * 0.006f;
+            box_rot(x + nx * lz, z + nz * lz, a, lx, 0, sz, sz, fy, fy + sz * 1.4f, stoneD, 0.0f);
         }
     }
 }
@@ -94942,28 +95092,28 @@ static void js_update(void)
     float e = js_t / 7.0f;
     if (e > 1.0f) e = 1.0f;
     e *= e;
-    float d = 3.6f + (1.45f - 3.6f) * e;                 // embestida
+    float d = 3.6f + (0.60f - 3.6f) * e;                 // embestida: termina mucho mas cerca, la cara llena la pantalla
     if (STK_ON()) {                                      // acechador: se acerca con los brazos extendidos, te agarra y te mete la cara
-        float t1 = clampf((float)js_t / 14.0f, 0.0f, 1.0f), t2 = clampf((float)(js_t - 14) / 12.0f, 0.0f, 1.0f), t3 = clampf((float)(js_t - 26) / 8.0f, 0.0f, 1.0f);
+        float t1 = clampf((float)js_t / 14.0f, 0.0f, 1.0f), t2 = clampf((float)(js_t - 14) / 12.0f, 0.0f, 1.0f), t3 = clampf((float)(js_t - 26) / 12.0f, 0.0f, 1.0f);
         d = 2.5f + (1.7f - 2.5f) * t1 * t1;
-        d += (1.4f - 1.7f) * t2 + (1.2f - 1.4f) * t3;
+        d += (1.4f - 1.7f) * t2 + (0.80f - 1.4f) * t3;          // te mete la cara: ahora llena mas la pantalla
         d *= STK_K;
     }
     sx_ = px + js_dx * d; sz_ = pz + js_dz * d;
     mlayer = cur_layer; mon_y = cur_layer ? SEWER_Y : 0.0f;
     amb_r = 60.0f; light_flick = 1.0f;
     if (STK_ON()) {                                      // sin temblor de camara salvo un golpe corto cuando te agarra
-        mon_spd = 0.0f; mon_runf = 0.0f;
+        mon_spd = 0.0f; mon_runf = 0.0f; mon_phase += 0.30f;                              // la cabeza se mueve a la misma velocidad que la del otro monstruo
         float hit = (js_t >= 26 && js_t < 32) ? 0.012f : 0.0f;
         yaw = js_yaw + js_rand() * hit; pitch = atan2f(1.72f * STK_K - cam_y, d) + js_rand() * hit;
         return;
     }
-    mon_spd = 3.5f; mon_runf = 1.0f; mon_phase += 0.9f;  // brazos y piernas frenéticos
+    mon_spd = 3.5f; mon_runf = 0.4f; mon_phase += 0.30f;  /* agitado, pero con la cabeza casi quieta (antes iba al triple de rapido) */ //  // brazos y piernas frenéticos
     static float jsy, jsp;                               // temblor de cabeza suavizado y mucho mas chico que antes (0.045 rad -> ~0.012)
     float sh = (js_t < 8) ? 0.004f : 0.012f;
     jsy += (js_rand() * sh - jsy) * 0.3f; jsp += (js_rand() * sh - jsp) * 0.3f;
     yaw = js_yaw + jsy;
-    pitch = atan2f(0.32f, d - 0.75f) + jsp;              // mira hacia su cara
+    pitch = atan2f(1.00f, d + 0.75f) + jsp;              // mira hacia su cara
 }
 
 // Suelta la llave que lleva (al caer)
@@ -95322,6 +95472,13 @@ static const TrE tr_tab[] = {
     {"GRAFICOS", "GRAFICOS", "GRAPHICS"},
     {"CONTROLES", "CONTROLES", "CONTROLS"},
     {"NIEBLA", "NEBLINA", "FOG"},
+    {"VISUALES", "VISUAIS", "VISUALS"},
+    {"NIEBLA 2", "NEBLINA 2", "FOG 2"},
+    {"LIGERA", "LEVE", "LIGHT"},
+    {"DENSA", "DENSA", "DENSE"},
+    {"NIEBLA RASANTE QUE SE ABRE CUANDO PASAS", "NEBLINA RASTEIRA QUE SE ABRE QUANDO VOCE PASSA", "GROUND FOG THAT PARTS AS YOU WALK"},
+    {"NIEBLA GRIS BLANQUECINA ESTILO SILENT HILL 2:", "NEBLINA CINZA ESBRANQUICADA ESTILO SILENT HILL 2:", "GREYISH-WHITE SILENT HILL 2 STYLE FOG:"},
+    {"LO LEJANO SE PIERDE ENTRE LA NIEBLA", "O QUE ESTA LONGE SE PERDE NA NEBLINA", "DISTANT THINGS VANISH INTO THE FOG"},
     {"2 JUGADORES POR CABLE", "2 JOGADORES POR CABO", "2 PLAYERS BY CABLE"},
     {"CREAR PARTIDA (J1)", "CRIAR PARTIDA (J1)", "CREATE GAME (P1)"},
     {"UNIRSE A LA PARTIDA (J2)", "ENTRAR NA PARTIDA (J2)", "JOIN THE GAME (P2)"},
@@ -97698,8 +97855,8 @@ static void render_game_inner(float t, int moving, int near_ladder, int notes)
         else {
             see_down = (cof_open && cur_layer == 0 && !climbing && fabsf(px - 58.0f) < 16.0f && fabsf(pz - 146.0f) < 16.0f);
             lights_prepare();
-            gsKit_clear(gsGlobal, SKY);
-            draw_stars();
+            if (fog2_on) gsKit_clear(gsGlobal, GS_SETREG_RGBAQ((int)fog2_r, (int)fog2_g, (int)fog2_b, 0x80, 0));      // con NIEBLA 2 el fondo es el mismo gris (no hay cielo)
+            else { gsKit_clear(gsGlobal, SKY); draw_stars(); }
             prof_cat = 1;
             if (climbing || see_down) { draw_layer(0); draw_layer(1); }
             else draw_layer(cur_layer);
@@ -97872,6 +98029,7 @@ static void setup_ui(const char *title, int sel, int diff, int diff_locked, cons
 
 static void menu_bg_main(void)
 {
+    fog2_on = 0;
     cam_rc = 1.0f; cam_rs = 0.0f;
     px = 0.0f; pz = 0.0f; yaw = 0.0f; pitch = 0.0f; cpitch = 1.0f; spitch = 0.0f;
     fx = 0.0f; fz = 1.0f; rx = 1.0f; rz = 0.0f; cam_y = 1.5f; foot_y = 0.0f;
@@ -100744,7 +100902,7 @@ static void menu_frame(u32 newp, float lv, int frame)
     int was_skin = (screen == SC_SKIN);
     int ok = (newp & PAD_CROSS) != 0, back = (newp & PAD_CIRCLE) != 0;
     int lt = (newp & PAD_LEFT) != 0, rt = (newp & PAD_RIGHT) != 0;
-    int n = (screen == SC_SOLO) ? 5 : (screen == SC_OPT) ? 9 : (screen == SC_SND) ? 4 : (screen == SC_OPTZ) ? OPTZ_N + 1 : (screen == SC_SKIN ? 4 : screen == SC_CTRL ? 4 : (screen == SC_MAIN ? 9 : (screen == SC_NET ? 3 : (screen == SC_NETIP || screen == SC_NETWAIT ? 1 : 4))));
+    int n = (screen == SC_SOLO) ? 5 : (screen == SC_OPT) ? 9 : (screen == SC_VIS) ? 3 : (screen == SC_SND) ? 4 : (screen == SC_OPTZ) ? OPTZ_N + 1 : (screen == SC_SKIN ? 4 : screen == SC_CTRL ? 4 : (screen == SC_MAIN ? 9 : (screen == SC_NET ? 3 : (screen == SC_NETIP || screen == SC_NETWAIT ? 1 : 4))));
     if (pad2_warn > 0) pad2_warn--;
     const int scr0 = screen;                                   // pantalla con la que empieza este cuadro
 #ifdef HAVE_NET
@@ -100763,6 +100921,7 @@ static void menu_frame(u32 newp, float lv, int frame)
     int *sel = (screen == SC_SOLO) ? &solo_sel : (screen == SC_OPT) ? &opt_sel : (screen == SC_SKIN ? &skin_sel : screen == SC_CTRL ? &ctl_sel : (screen == SC_NET ? &net_sel : &menu_sel));
     if (screen == SC_SND) sel = &snd_sel;
     if (screen == SC_OPTZ) sel = &optz_sel;
+    if (screen == SC_VIS) sel = &vis_sel;
 #ifdef HAVE_NET
     if (screen == SC_NETLIST) sel = &list_sel;
     if (screen == SC_LOBBY) sel = &lobby_sel;
@@ -100858,6 +101017,13 @@ static void menu_frame(u32 newp, float lv, int frame)
         int *ov[OPTZ_N] = { &opt_on, &opt_cull, &opt_cullc, &opt_fastm, &opt_early, &opt_png, &opt_colg, &opt_prof, &opt_bake, &opt_vlit, &opt_spart, &opt_novl, &opt_stex, &opt_spng };
         if (back || (ok && *sel == OPTZ_N)) screen = SC_OPT;
         else if (d != 0 && *sel < OPTZ_N) *ov[*sel] = !*ov[*sel];
+    } else if (screen == SC_VIS) {                            // VISUALES: niebla rasante / niebla 2
+        int d = rt ? 1 : (lt ? -1 : (ok ? 1 : 0));
+        if (back || (ok && *sel == 2)) screen = SC_OPT;
+        else if (d != 0) {
+            if (*sel == 0) fog_lv = (fog_lv + d + 3) % 3;
+            else if (*sel == 1) fog2_lv = (fog2_lv + d + 3) % 3;
+        }
     } else if (screen == SC_SND) {                            // SONIDO: encendido / volumen / chat de proximidad
         int d = rt ? 1 : (lt ? -1 : (ok ? 1 : 0));
         if (back || (ok && *sel == 3)) screen = SC_OPT;
@@ -100869,6 +101035,7 @@ static void menu_frame(u32 newp, float lv, int frame)
     } else if (screen == SC_OPT) {
         int d = rt ? 1 : (lt ? -1 : (ok ? 1 : 0));
         if (back || (ok && *sel == 8)) screen = opt_from;
+        else if (ok && *sel == 7) { screen = SC_VIS; vis_sel = 0; }
         else if (ok && *sel == 6) { screen = SC_SKIN; skin_sel = 0; }
         else if (ok && *sel == 5) { screen = SC_CTRL; ctl_sel = 0; }
         else if (ok && *sel == 1) { screen = SC_SND; snd_sel = 0; }
@@ -100876,7 +101043,6 @@ static void menu_frame(u32 newp, float lv, int frame)
         else if (d != 0) {
             if (*sel == 0) gfx = (gfx + d + 3) % 3;
             else if (*sel == 4) { if (who_p2()) cursor_on2 = !cursor_on2; else cursor_on = !cursor_on; }
-            else if (*sel == 7) fog_lv = (fog_lv + d + 3) % 3;                  // NIEBLA: NO / PRUEBA / COMPLETA
             else if (*sel == 2) {                                              // RENDER: llega hasta el tope que aguantan los 50 FPS
                 rd_lv += d;
                 if (rd_lv > rd_max) rd_lv = ok ? 1 : rd_max;
@@ -101041,7 +101207,7 @@ static void menu_frame(u32 newp, float lv, int frame)
     // ---- dibujo ----
     ui_modern = 1;
     if (screen == SC_SOLO || screen == SC_LOBBY) gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(10, 10, 14, 0x80, 0));
-    else if (screen == SC_MAIN || screen == SC_LANG || screen == SC_LINK || screen == SC_SECRET || screen == SC_CABLE || screen == SC_NET || screen == SC_NETIP || screen == SC_NETWAIT || screen == SC_NETLIST || screen == SC_NETCAP || screen == SC_NAME || ((screen == SC_OPT || screen == SC_SND || screen == SC_OPTZ || screen == SC_CTRL || screen == SC_SKIN) && opt_from == SC_MAIN)) menu_bg_main();
+    else if (screen == SC_MAIN || screen == SC_LANG || screen == SC_LINK || screen == SC_SECRET || screen == SC_CABLE || screen == SC_NET || screen == SC_NETIP || screen == SC_NETWAIT || screen == SC_NETLIST || screen == SC_NETCAP || screen == SC_NAME || ((screen == SC_OPT || screen == SC_VIS || screen == SC_SND || screen == SC_OPTZ || screen == SC_CTRL || screen == SC_SKIN) && opt_from == SC_MAIN)) menu_bg_main();
     else { render_frame(last_t, 1); menu_dim(); }
     ui_overlay((screen == SC_SOLO || screen == SC_LOBBY || screen == SC_CTRL || screen == SC_NETLIST || screen == SC_LANG) ? 0.0f : (screen == SC_MAIN ? -1.0f : (screen == SC_PAUSE ? 200.0f : 262.0f)));
 
@@ -101137,6 +101303,19 @@ static void menu_frame(u32 newp, float lv, int frame)
             draw_text_c(72.0f + i * 17.0f, line, 2, i == optz_sel ? sel_c : norm_c);
         }
         if (optz_sel < OPTZ_N) { draw_text_c(334.0f, od_[optz_sel][0], 2, hint_c); draw_text_c(354.0f, od_[optz_sel][1], 2, hint_c); }
+    } else if (screen == SC_VIS) {
+        draw_text_c(40.0f, "VISUALES", 5, sel_c);
+        static const char *fgn2[3] = { "NO", "PRUEBA", "COMPLETA" }, *f2n[3] = { "NO", "LIGERA", "DENSA" };
+        for (int i = 0; i < 3; i++) {
+            char val[12]; val[0] = '\0'; const char *name = "VOLVER";
+            if (i == 0) { name = "NIEBLA"; snprintf(val, sizeof(val), "%s", fgn2[fog_lv]); }
+            else if (i == 1) { name = "NIEBLA 2"; snprintf(val, sizeof(val), "%s", f2n[fog2_lv]); }
+            if (val[0]) snprintf(line, sizeof(line), i == vis_sel ? "> %s: %s <" : "%s: %s", name, val);
+            else snprintf(line, sizeof(line), i == vis_sel ? "> %s <" : "%s", name);
+            draw_text_c(110.0f + i * 34.0f, line, 3, i == vis_sel ? sel_c : norm_c);
+        }
+        if (vis_sel == 0) { draw_text_c(280.0f, "NIEBLA RASANTE QUE SE ABRE CUANDO PASAS", 2, hint_c); }
+        else if (vis_sel == 1) { draw_text_c(280.0f, "NIEBLA GRIS BLANQUECINA ESTILO SILENT HILL 2:", 2, hint_c); draw_text_c(300.0f, "LO LEJANO SE PIERDE ENTRE LA NIEBLA", 2, hint_c); }
     } else if (screen == SC_SND) {
         draw_text_c(40.0f, "SONIDO", 5, sel_c);
         for (int i = 0; i < 4; i++) {
@@ -101168,7 +101347,7 @@ static void menu_frame(u32 newp, float lv, int frame)
             else if (i == 4) { name = "CURSOR"; snprintf(val, sizeof(val), "%s", (who_p2() ? cursor_on2 : cursor_on) ? "SI" : "NO"); }
             else if (i == 5) name = "CONTROLES";
             else if (i == 6) name = "SKINS";
-            else if (i == 7) { name = "NIEBLA"; snprintf(val, sizeof(val), "%s", fgn[fog_lv]); }
+            else if (i == 7) name = "VISUALES";
             else name = "VOLVER";
             if (val[0]) snprintf(line, sizeof(line), i == opt_sel ? "> %s: %s <" : "%s: %s", name, val);
             else snprintf(line, sizeof(line), i == opt_sel ? "> %s <" : "%s", name);
@@ -101488,7 +101667,7 @@ static void menu_frame(u32 newp, float lv, int frame)
     }
     if (screen == SC_MAIN) { ui_cx = W * 0.31f; draw_text_c(H - 34.0f, "ARRIBA/ABAJO: MOVER   X: ELEGIR", 2, hint_c); ui_cx = -1.0f; }      // a la izquierda: a la derecha van los logos
     if (screen != SC_NETIP && screen != SC_NETWAIT && screen != SC_LOBBY && screen != SC_NETLIST && screen != SC_NAME && screen != SC_SECRET && screen != SC_NETCAP && screen != SC_LINK && screen != SC_MAIN)
-    if (screen != SC_SOLO) draw_text_c(H - 34.0f, (screen == SC_OPT || screen == SC_SND || screen == SC_OPTZ || screen == SC_CTRL || screen == SC_SKIN || screen == SC_SOLO) ? "IZQ/DER: CAMBIAR   O: ATRAS" : "ARRIBA/ABAJO: MOVER   X: ELEGIR", 2, hint_c);
+    if (screen != SC_SOLO) draw_text_c(H - 34.0f, (screen == SC_OPT || screen == SC_VIS || screen == SC_SND || screen == SC_OPTZ || screen == SC_CTRL || screen == SC_SKIN || screen == SC_SOLO) ? "IZQ/DER: CAMBIAR   O: ATRAS" : "ARRIBA/ABAJO: MOVER   X: ELEGIR", 2, hint_c);
     if (screen == SC_OPT)
         draw_text_c(H - 106.0f, "RENDER: 3 = NORMAL. MAS ALTO = VES MAS LEJOS (BAJA SOLO SI LOS FPS CAEN DE 50)", 1, hint_c);
     if (screen == SC_SND) {
