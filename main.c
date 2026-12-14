@@ -10707,14 +10707,20 @@ static void draw_fog3(float t)
         if (nn > 13) continue;
         float w = 6.2831853f / prd[L];
         float pu_ = 0.62f + 0.30f * sinf(w * t + (float)L * 2.0f) + 0.08f * sinf(w * t * 2.3f + (float)L);
-        float av = al0[L] * lk * clampf(pu_, 0.12f, 1.0f); if (av > 0.62f) av = 0.62f;
+        float av = al0[L] * 1.3f * lk * clampf(pu_, 0.12f, 1.0f); if (av > 0.66f) av = 0.66f;      // un poco mas densa donde hay niebla, porque ahora hay huecos
         static F3V vv[14][14]; static unsigned char vok[14][14];
         for (int j = 0; j <= nn; j++)
             for (int i = 0; i <= nn; i++) {
                 float wx = ox[L] + (float)(gi0 + i) * C, wz = oz[L] + (float)(gj0 + j) * C;
                 float ddx = wx - px, ddz = wz - pz, d = sqrtf(ddx * ddx + ddz * ddz);
-                float rad = clampf((d - 1.5f) * (1.0f / 4.5f), 0.0f, 1.0f) * clampf((R - d) * (1.0f / (0.38f * R)), 0.0f, 1.0f);        // sin placa pegada a la cara, y se funde al llegar al borde
-                float cy0 = Hh[L] - cam_y, cz0 = ddx * fx + ddz * fz, cxv = ddx * rx + ddz * rz;
+                float rad = clampf((d - 1.5f) * (1.0f / 4.5f), 0.0f, 1.0f) * clampf((R - d) * (1.0f / (0.62f * R)), 0.0f, 1.0f);        // sin placa pegada a la cara; se funde desde bien cerca, asi no se apila una franja en el horizonte
+                // ZONAS: 3 ondas con direccion y ritmo propios (distintas en cada capa y distintas de la deriva de la textura) dejan acumulaciones de niebla con huecos
+                // entre ellas; cada acumulacion tiene su propia densidad y se desplaza por su cuenta. Cuesta 3 senos por vertice de la rejilla (unos 300 por cuadro).
+                float m1 = sinf(wx * 0.071f + wz * 0.043f + t * 0.110f + (float)L * 1.7f), m2 = sinf(wz * 0.081f - wx * 0.052f - t * 0.083f + (float)L * 3.1f), m3 = sinf(wx * 0.113f - wz * 0.097f + t * 0.057f + (float)L * 0.9f);
+                float zn = clampf((0.5f + 0.5f * (0.50f * m1 + 0.35f * m2 + 0.30f * m3) - 0.36f) * (1.0f / 0.36f), 0.0f, 1.0f); zn = zn * zn * (3.0f - 2.0f * zn);
+                rad *= zn;
+                float hv = Hh[L] + zn * (0.25f + 0.85f * (0.5f + 0.5f * m2)) * (L == 2 ? 0.5f : 1.0f);                    // cada acumulacion se alza en bulto: volumen, no una lamina plana
+                float cy0 = hv - cam_y, cz0 = ddx * fx + ddz * fz, cxv = ddx * rx + ddz * rz;
                 float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
                 { float q_ = cxv * cam_rc - cyv * cam_rs; cyv = cxv * cam_rs + cyv * cam_rc; cxv = q_; }
                 vv[j][i].x = cxv; vv[j][i].y = cyv; vv[j][i].z = czv; vv[j][i].a = av * rad * 128.0f;
@@ -95239,17 +95245,28 @@ static void js_update(void)
     float e = js_t / 7.0f;
     if (e > 1.0f) e = 1.0f;
     e *= e;
-    float d = 3.6f + (1.10f - 3.6f) * e;                 // embestida: termina mucho mas cerca, la cara llena la pantalla
-    if (STK_ON()) d *= STK_K;                            // acechador: mismo movimiento que el Experimento X, a su escala (mide el doble)
+    float d = 3.6f + (1.30f - 3.6f) * e;                 // embestida: termina mas cerca que el original (1.45); la cara esta 0.75 m delante del cuerpo, asi que queda a ~0.55 m
+    if (STK_ON()) {                                      // acechador: se acerca con los brazos extendidos, te agarra y te mete la cara (la camara va sincronizada con su animacion de brazos)
+        float t1 = clampf((float)js_t / 14.0f, 0.0f, 1.0f), t2 = clampf((float)(js_t - 14) / 12.0f, 0.0f, 1.0f), t3 = clampf((float)(js_t - 26) / 12.0f, 0.0f, 1.0f);
+        d = 2.5f + (1.7f - 2.5f) * t1 * t1;
+        d += (1.4f - 1.7f) * t2 + (0.80f - 1.4f) * t3;
+        d *= STK_K;
+    }
     sx_ = px + js_dx * d; sz_ = pz + js_dz * d;
     mlayer = cur_layer; mon_y = cur_layer ? SEWER_Y : 0.0f;
     amb_r = 60.0f; light_flick = 1.0f;
+    if (STK_ON()) {                                      // sin temblor de camara salvo un golpe corto cuando te agarra
+        mon_spd = 0.0f; mon_runf = 0.0f; mon_phase += 0.30f;                              // la cabeza se mueve a la misma velocidad que la del otro monstruo
+        float hit = (js_t >= 26 && js_t < 32) ? 0.012f : 0.0f;
+        yaw = js_yaw + js_rand() * hit; pitch = atan2f(1.72f * STK_K - cam_y, d) + js_rand() * hit;
+        return;
+    }
     mon_spd = 3.5f; mon_runf = 0.4f; mon_phase += 0.30f;  /* agitado, pero con la cabeza casi quieta (antes iba al triple de rapido) */ //  // brazos y piernas frenéticos
     static float jsy, jsp;                               // temblor de cabeza suavizado y mucho mas chico que antes (0.045 rad -> ~0.012)
     float sh = (js_t < 8) ? 0.004f : 0.012f;
     jsy += (js_rand() * sh - jsy) * 0.3f; jsp += (js_rand() * sh - jsp) * 0.3f;
     yaw = js_yaw + jsy;
-    pitch = (STK_ON() ? atan2f(1.72f * STK_K - cam_y, d) : atan2f(0.55f, d + 0.75f)) + jsp;      // mira hacia su cara (el acechador es de otra altura)
+    pitch = atan2f(0.32f, d - 0.75f) + jsp;              // mira hacia su cara (la formula original: la cara esta 0.75 m ADELANTE del cuerpo; con +0.75 miraba mal y la cara quedaba abajo y chica)
 }
 
 // Suelta la llave que lleva (al caer)
