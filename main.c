@@ -7964,7 +7964,7 @@ static void draw_supermarket(float t)
     if (cur_layer != 0 && !climbing) return;
     if (!in_view(234.0f, 288.0f, 15.0f, fminf(draw_lim, (gfx_pd[gfx] * rd_k)))) {
         // de noche el alcance de la luz es corto: el edificio se omite, pero el letrero de neon brilla y se ve desde lejos
-        if (pz > 291.8f && in_view(234.0f, 288.0f, 15.0f, gfx_maxd[gfx] * rd_k)) sm_letters(t);
+        if (pz > 291.8f && in_view(234.0f, 288.0f, 15.0f, 160.0f)) sm_letters(t);   // el neon se ve desde muy lejos
         return;
     }
     static const float dark[3] = { 22.f, 22.f, 30.f }, pink[3] = { 255.f, 60.f, 170.f }, cyan[3] = { 60.f, 230.f, 255.f };
@@ -98323,7 +98323,8 @@ static void menu_bg_main(void)
     float txp = S->t0[0] + (S->t1[0] - S->t0[0]) * us, typ = S->t0[1] + (S->t1[1] - S->t0[1]) * us, tzp = S->t0[2] + (S->t1[2] - S->t0[2]) * us;
     const float tt = (float)mt * (1.0f / 60.0f);
     cxp += 0.05f * sinf(tt * 0.7f); cyp += 0.03f * sinf(tt * 0.9f + 1.0f);                          // respiracion de la camara
-    const int sv_state = state, sv_day = spec_day, sv_flash = flash_on, sv_climb = climbing, sv_f3 = fog3_lv, sv_f1 = fog_lv, sv_see = see_down;
+    const int sv_state = state, sv_day = spec_day, sv_flash = flash_on, sv_climb = climbing, sv_f3 = fog3_lv, sv_f1 = fog_lv, sv_see = see_down, sv_gfx = gfx, sv_rd = rd_lv;
+    gfx = 2; rd_lv = 8;                                                                             // graficos y render al maximo en el menu: nada aparece de la nada
     state = 0; spec_day = 1; flash_on = 0; climbing = 0; fog3_lv = 0; fog_lv = 0; see_down = 0;
     cur_layer = S->layer; light_flick = 1.0f; amb_r = 30.0f;
     const float yb = S->layer ? SEWER_Y : 0.0f;
@@ -98337,8 +98338,8 @@ static void menu_bg_main(void)
     lights_prepare();
     draw_lim = 120.0f;                                                                              // de dia con niebla: se ve lejos pero se funde con el gris
     fog2_on = (S->layer == 0);
-    if (fog2_on) { fog2_s = 6.0f; fog2_inv = 1.0f / 70.0f; fog2_r = 168.0f; fog2_g = 176.0f; fog2_b = 166.0f; }
-    if (fog2_on) gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(168, 176, 166, 0x80, 0)); else gsKit_clear(gsGlobal, BLACK);
+    if (fog2_on) { fog2_s = 5.0f; fog2_inv = 1.0f / 36.0f; fog2_r = 26.0f; fog2_g = 34.0f; fog2_b = 28.0f; }       // la niebla es casi negra: lo lejano se pierde en la oscuridad, lo cercano se entiende
+    if (fog2_on) gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(26, 34, 28, 0x80, 0)); else gsKit_clear(gsGlobal, BLACK);
     if (cur_layer == 0) draw_trees();
     draw_layer(cur_layer);
     draw_props(tt); draw_market_goods(); draw_garita(tt); draw_cave_mtn(); draw_pumps();
@@ -98351,7 +98352,7 @@ static void menu_bg_main(void)
     draw_sewer_water(tt); draw_sewer_holes(); draw_drips(tt);
     draw_neon_flush(); draw_glows(tt);
     // tinte verde oliva oscuro + vineta + fundido a negro entre tomas
-    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777050, GS_SETREG_RGBAQ(22, 34, 18, ba(78), 0));
+    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777050, GS_SETREG_RGBAQ(10, 18, 8, ba(96), 0));
     {   const float bw = W * 0.30f, bh = H * 0.34f; const int ea = ba(104);
         u64 dk = GS_SETREG_RGBAQ(0, 0, 0, ea, 0), cl = GS_SETREG_RGBAQ(0, 0, 0, 0, 0);
         gsKit_prim_triangle_gouraud_3d(gsGlobal, 0.0f, 0.0f, 16777060, bw, 0.0f, 16777060, 0.0f, H, 16777060, dk, cl, dk);
@@ -98367,7 +98368,7 @@ static void menu_bg_main(void)
         if (fa < 1.0f) gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777070, GS_SETREG_RGBAQ(0, 0, 0, ba((int)(255.0f * (1.0f - fa))), 0)); }
     gsGlobal->PrimAlphaEnable = GS_SETTING_OFF;
     fog2_on = 0;
-    state = sv_state; spec_day = sv_day; flash_on = sv_flash; climbing = sv_climb; fog3_lv = sv_f3; fog_lv = sv_f1; see_down = sv_see;
+    state = sv_state; spec_day = sv_day; flash_on = sv_flash; climbing = sv_climb; fog3_lv = sv_f3; fog_lv = sv_f1; see_down = sv_see; gfx = sv_gfx; rd_lv = sv_rd;
 }
 
 static void menu_dim(void)       // oscurece la pantalla (fondo de pausa)
