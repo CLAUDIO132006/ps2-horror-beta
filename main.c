@@ -9467,7 +9467,7 @@ static void draw_dw(float t)
 static void draw_lamps(void)
 {
     if (cur_layer != 1 && !climbing) return;
-    float lim = fminf(draw_lim, (gfx_pd[gfx] * rd_k));
+    float lim = 70.0f;                                       // el modelo se dibuja hasta 70 m (mas lejos ya es menos de un pixel); la LUZ se ve siempre (draw_glows)
     static const float white[3] = { 1.0f, 1.0f, 1.0f };
     static V vv[LP_NV];
     for (int n = 0; n < (int)(sizeof(lp_pos) / sizeof(lp_pos[0])); n++) {
@@ -10571,13 +10571,20 @@ static void draw_fog(float t)
 }
 
 // ======================= NIEBLA 3 (Silent Hill 2, 2 en 1) =======================
-// Junta las dos nieblas: la de DISTANCIA del motor (la de NIEBLA 2: lo lejano se funde con el gris) + la bruma rasante hecha con TEXTURAS 2D con transparencia.
-// Nada de vertices de niebla ni particulas: 3 capas de una sola textura de 64x64 (16 KB de RAM / VRAM, tileable, se genera una vez) que se desplazan
-// lentas en direcciones distintas (la 2da y la 3ra van espejadas, asi no se nota que es la misma). Cada capa es una rejilla de laminas 2D
-// (sprites con textura) mas densa en el horizonte y mas ligera arriba / abajo, pero nunca vacia: cubre toda la pantalla, tambien mirando al piso.
-static GSTEXTURE fog3_tex; static int fog3_ok;
-#define F3N 128                                              // 128x128 CT32 = 64 KB (RAM y VRAM), una sola vez
-static unsigned int fog3_img[F3N * F3N] __attribute__((aligned(64)));
+// Junta las dos nieblas: la de DISTANCIA del motor (la de NIEBLA 2: lo lejano se funde con el gris) + bruma rasante hecha con texturas 2D con transparencia.
+// NIEBLA 3 (revision): ya NO es una imagen pegada a la pantalla. Son 3 PLANOS de niebla dentro del mundo 3D (a 0.3 / 0.9 / 1.7 m del piso, como las capas
+// de niebla de Silent Hill 2), cada uno una rejilla de pocas celdas gigantes (7 a 15 m) con UN solo triangulo textura por mitad de celda. No hay calculos de
+// luz ni ruido por vertice (solo proyectar). Lo que hace que la niebla VIVA, siempre con coordenadas UV y animacion de textura:
+//   1) deriva por el mundo en direcciones distintas, que giran lento (rumbo = base + oscilacion) y con distinta velocidad por capa;
+//   2) la TEXTURA misma se transforma: 4 imagenes clave de ruido se mezclan (cross-fade) lentamente y cada capa va en otro punto del ciclo; los parches
+//      se forman, crecen, se encogen y desaparecen. Cada capa tiene su textura viva de 64x64 que se actualiza solo cada 6 cuadros (escalonado);
+//   3) la escala "respira" (la rejilla se estira y se encoge un 10 %): las zonas se expanden y se contraen;
+//   4) la densidad de cada capa late con periodos distintos (17, 23 y 31 s).
+// RAM: 16 KB de claves + 48 KB de texturas vivas (+48 KB de VRAM). Rejilla: ~230 cuadros como maximo (la mitad fuera de pantalla no se dibuja).
+static GSTEXTURE fog3_tex[3]; static int fog3_ok;
+static unsigned int fog3_img[3][64 * 64] __attribute__((aligned(64)));
+static unsigned char fog3_key[4][64 * 64];
+static unsigned char f3_la[256], f3_lc[256];
 static unsigned int f3_hash(int x, int y, int s)
 {
     unsigned int h = (unsigned int)x * 0x9E3779B1u ^ ((unsigned int)y * 0x85EBCA77u + 0x165667B1u) ^ ((unsigned int)s * 0xC2B2AE3Du + 0x27D4EB2Fu);
@@ -10599,81 +10606,129 @@ static int fog3_prepare(void)
 {
     if (fog3_ok < 0) return 0;
     if (fog3_ok == 0) {
-        // Textura de niebla irregular: fBm de ruido de valores (5 octavas, red aleatoria => sin rombos ni cuadricula) con el dominio deformado por otro ruido,
-        // para que no haya lineas regulares. Tileable (todas las celdas dan la vuelta), asi no se ven uniones.
-        for (int y = 0; y < F3N; y++)
-            for (int x = 0; x < F3N; x++) {
-                float u = (float)x / (float)F3N, v = (float)y / (float)F3N;
-                float wu = u * 3.0f, wv = v * 3.0f;
-                float qx = f3_vnoise(wu + 7.3f, wv + 1.7f, 3, 11) - 0.5f, qy = f3_vnoise(wu + 3.1f, wv + 9.2f, 3, 29) - 0.5f;          // deformacion
-                float su = u + qx * 0.10f, sv = v + qy * 0.10f, sum = 0.0f, amp = 0.5f, tot = 0.0f;
-                int per = 4;
-                for (int o = 0; o < 5; o++) {
-                    sum += amp * f3_vnoise(su * (float)per, sv * (float)per, per, 100 + o * 37); tot += amp; amp *= 0.52f; per *= 2;
+        for (int k = 0; k < 4; k++) {                      // 4 imagenes clave de ruido irregular (fBm de 4 octavas con el dominio deformado), tileables
+            float mn = 1e9f, mx = -1e9f; static float tmp[64 * 64];
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) {
+                    float u = (float)x / 64.0f, v = (float)y / 64.0f;
+                    float qx = f3_vnoise(u * 3.0f + 7.3f, v * 3.0f + 1.7f, 3, 11 + k * 53) - 0.5f, qy = f3_vnoise(u * 3.0f + 3.1f, v * 3.0f + 9.2f, 3, 29 + k * 53) - 0.5f;
+                    float su = u + qx * 0.10f, sv = v + qy * 0.10f, sum = 0.0f, amp = 0.5f, tot = 0.0f; int per = 4;
+                    for (int o = 0; o < 4; o++) { sum += amp * f3_vnoise(su * (float)per, sv * (float)per, per, 100 + o * 37 + k * 211); tot += amp; amp *= 0.52f; per *= 2; }
+                    float n = sum / tot; tmp[y * 64 + x] = n;
+                    if (n < mn) mn = n;
+                    if (n > mx) mx = n;
                 }
-                float n = sum / tot;                                                      // 0..1, centrado ~0.5
-                float a = clampf((n - 0.30f) * (1.0f / 0.46f), 0.0f, 1.0f); a = a * a * (3.0f - 2.0f * a);      // parches densos y claros ralos: varias densidades
-                int al = (int)(118.0f * a * (0.40f + 0.60f * a) + 0.5f);                  // la mayor parte queda transparente, el centro de los parches es denso
-                int c = (int)(196.0f + 56.0f * n);                                        // gris blanquecino: un poco mas claro en lo denso
-                if (al > 124) al = 124;
-                if (c > 255) c = 255;
-                fog3_img[y * F3N + x] = (unsigned int)c | ((unsigned int)c << 8) | ((unsigned int)(c > 5 ? c - 5 : c) << 16) | ((unsigned int)al << 24);
-            }
-        fog3_tex.Width = F3N; fog3_tex.Height = F3N; fog3_tex.PSM = GS_PSM_CT32; fog3_tex.Clut = 0; fog3_tex.ClutPSM = 0;
-        fog3_tex.Filter = GS_FILTER_LINEAR; fog3_tex.Delayed = 0; fog3_tex.Mem = (u32 *)fog3_img;
-        fog3_tex.Vram = gsKit_vram_alloc(gsGlobal, gsKit_texture_size(F3N, F3N, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
-        if (fog3_tex.Vram == GSKIT_ALLOC_ERROR) { fog3_ok = -1; return 0; }
-        gsKit_texture_upload(gsGlobal, &fog3_tex);
+            for (int i = 0; i < 64 * 64; i++) fog3_key[k][i] = (unsigned char)(clampf((tmp[i] - mn) / (mx - mn + 1e-6f), 0.0f, 1.0f) * 255.0f);      // se estira a todo el rango
+        }
+        for (int i = 0; i < 256; i++) {                    // tabla: valor de ruido -> transparencia y gris (parches densos, claros ralos)
+            float n = (float)i * (1.0f / 255.0f), a = clampf((n - 0.34f) * (1.0f / 0.46f), 0.0f, 1.0f); a = a * a * (3.0f - 2.0f * a);
+            int al = (int)(120.0f * a * (0.40f + 0.60f * a) + 0.5f), c = (int)(198.0f + 52.0f * n);
+            f3_la[i] = (unsigned char)(al > 120 ? 120 : al); f3_lc[i] = (unsigned char)(c > 255 ? 255 : c);
+        }
+        for (int L = 0; L < 3; L++) {
+            for (int i = 0; i < 64 * 64; i++) { unsigned c = f3_lc[fog3_key[L][i]], a = f3_la[fog3_key[L][i]]; fog3_img[L][i] = c | (c << 8) | ((c - 5) << 16) | (a << 24); }
+            fog3_tex[L].Width = 64; fog3_tex[L].Height = 64; fog3_tex[L].PSM = GS_PSM_CT32; fog3_tex[L].Clut = 0; fog3_tex[L].ClutPSM = 0;
+            fog3_tex[L].Filter = GS_FILTER_LINEAR; fog3_tex[L].Delayed = 0; fog3_tex[L].Mem = (u32 *)fog3_img[L];
+            fog3_tex[L].Vram = gsKit_vram_alloc(gsGlobal, gsKit_texture_size(64, 64, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
+            if (fog3_tex[L].Vram == GSKIT_ALLOC_ERROR) { fog3_ok = -1; return 0; }
+            gsKit_texture_upload(gsGlobal, &fog3_tex[L]);
+        }
         fog3_ok = 1;
     }
     return 1;
+}
+typedef struct { float x, y, z, a; } F3V;                   // vertice de la rejilla en espacio de camara + transparencia
+static void f3_emit(int L, const F3V *p, const float *pu, const float *pv, int a_, int b_, int c_, int night)
+{
+    const float NZ = 0.5f;
+    float X[4], Y[4], Zc[4], U[4], V[4], A[4]; int n = 0;
+    const int id[3] = { a_, b_, c_ };
+    for (int i = 0; i < 3; i++) {
+        const F3V *c = &p[id[i]], *nx = &p[id[(i + 1) % 3]];
+        float cu = pu[id[i]], cv = pv[id[i]], nu = pu[id[(i + 1) % 3]], nv = pv[id[(i + 1) % 3]];
+        int ci = c->z >= NZ, ni = nx->z >= NZ;
+        if (ci) { X[n] = c->x; Y[n] = c->y; Zc[n] = c->z; U[n] = cu; V[n] = cv; A[n] = c->a; n++; }
+        if (ci != ni) {
+            float k = (NZ - c->z) / (nx->z - c->z);
+            X[n] = c->x + (nx->x - c->x) * k; Y[n] = c->y + (nx->y - c->y) * k; Zc[n] = NZ; U[n] = cu + (nu - cu) * k; V[n] = cv + (nv - cv) * k; A[n] = c->a + (nx->a - c->a) * k; n++;
+        }
+    }
+    if (n < 3) return;
+    float sx[4], sy[4]; int zz[4]; u64 col[4];
+    float mnx = 1e9f, mxx = -1e9f, mny = 1e9f, mxy = -1e9f;
+    for (int i = 0; i < n; i++) {
+        sx[i] = clampf(W * 0.5f + X[i] / Zc[i] * FOCAL, -1500.0f, W + 1500.0f);
+        sy[i] = clampf(H * 0.5f - Y[i] / Zc[i] * FOCAL, -1500.0f, H + 1500.0f);
+        int zi = (int)(16777000.0f * (NEAR_Z / Zc[i])); zz[i] = zi < 1 ? 1 : (zi > 16777215 ? 16777215 : zi);
+        col[i] = night ? GS_SETREG_RGBAQ(112, 117, 128, (int)A[i], 0x00) : GS_SETREG_RGBAQ(128, 128, 128, (int)A[i], 0x00);
+        if (sx[i] < mnx) mnx = sx[i];
+        if (sx[i] > mxx) mxx = sx[i];
+        if (sy[i] < mny) mny = sy[i];
+        if (sy[i] > mxy) mxy = sy[i];
+    }
+    if (mxx < -20.0f || mnx > W + 20.0f || mxy < -20.0f || mny > H + 20.0f) return;      // fuera de la pantalla
+    for (int i = 1; i + 1 < n; i++)
+        gsKit_prim_triangle_goraud_texture_3d(gsGlobal, &fog3_tex[L], sx[0] + VX, sy[0] + VY, zz[0], U[0], V[0], sx[i] + VX, sy[i] + VY, zz[i], U[i], V[i], sx[i + 1] + VX, sy[i + 1] + VY, zz[i + 1], U[i + 1], V[i + 1], col[0], col[i], col[i + 1]);
 }
 static void draw_fog3(float t)
 {
     if (fog3_lv <= 0 || cur_layer != 0 || climbing || state == 1) return;
     if (!fog3_prepare()) return;
-    static float lyaw, ax[3], ay[3];
-    float dy = yaw - lyaw; lyaw = yaw;
-    while (dy > 3.14159265f) dy -= 6.2831853f;
-    while (dy < -3.14159265f) dy += 6.2831853f;
-    const float hy = clampf(H * 0.5f + FOCAL * spitch / (cpitch > 0.2f ? cpitch : 0.2f), -H, 2.0f * H);      // donde esta el horizonte en pantalla
-    static const float TSz[3] = { 360.0f, 250.0f, 170.0f }, par[3] = { 1.0f, 1.15f, 1.35f };            // laminas grandes: el ruido se ve suave y sin repetir a la vista
-    static const float sx_[3] = { 2.6f, -4.5f, 7.5f }, sy_[3] = { 0.9f, 1.6f, -2.4f };                      // deriva lenta (px/s)
-    static const float base[3] = { 0.46f, 0.38f, 0.26f };
-    const float lk = fog3_lv == 2 ? 1.30f : 0.85f;
+    static const float Cb[3] = { 11.0f, 7.5f, 15.0f }, Rb[3] = { 44.0f, 34.0f, 50.0f }, Hh[3] = { 0.30f, 0.90f, 1.70f };        // celda (m), alcance (m), altura (m)
+    static const float spd[3] = { 0.55f, 0.90f, 0.35f }, hd[3] = { 0.35f, 2.60f, -1.00f }, al0[3] = { 0.50f, 0.44f, 0.30f };      // deriva (m/s), rumbo base, densidad
+    static const float prd[3] = { 23.0f, 17.0f, 31.0f }, mrt[3] = { 1.0f / 15.0f, 1.0f / 11.0f, 1.0f / 19.0f };               // periodo del latido (s), ritmo de la mezcla de claves
+    static float ox[3], oz[3], lt; static int lfr = -1;
+    const int night = !spec_day;
+    if (frame_no != lfr) {                                  // una vez por cuadro (en 2 jugadores esta funcion se llama por vista)
+        lfr = frame_no;
+        float dt = t - lt; lt = t; if (dt < 0.0f || dt > 0.2f) dt = 1.0f / 60.0f;
+        for (int L = 0; L < 3; L++) {
+            float h = hd[L] + 0.9f * sinf(0.021f * t + (float)L * 1.9f) + 0.4f * sinf(0.057f * t + (float)L);                 // el rumbo cambia lento y de forma irregular
+            ox[L] += spd[L] * (0.75f + 0.25f * sinf(0.13f * t + (float)L)) * cosf(h) * dt; oz[L] += spd[L] * (0.75f + 0.25f * sinf(0.13f * t + (float)L)) * sinf(h) * dt;
+            if (((frame_no + 2 * L) % 6) == 0) {              // textura viva: mezcla de dos claves vecinas, escalonada entre capas
+                float ph = t * mrt[L] + (float)L * 1.3f, fl = floorf(ph), fr = ph - fl; fr = fr * fr * (3.0f - 2.0f * fr);
+                int i0 = ((int)fl + L) & 3, i1 = (i0 + 1) & 3, mi = (int)(fr * 256.0f);
+                const unsigned char *A = fog3_key[i0], *B = fog3_key[i1];
+                for (int i = 0; i < 64 * 64; i++) {
+                    int n = A[i] + (((int)B[i] - (int)A[i]) * mi >> 8);
+                    unsigned c = f3_lc[n], a = f3_la[n];
+                    fog3_img[L][i] = c | (c << 8) | ((c - 5) << 16) | (a << 24);
+                }
+                gsKit_texture_upload(gsGlobal, &fog3_tex[L]);
+            }
+        }
+    }
     gsKit_set_primalpha(gsGlobal, BLEND_STD, 0);
     gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
+    const float lk = fog3_lv == 2 ? 1.30f : 0.85f, rk = view_part ? 0.72f : 1.0f;
     for (int L = 0; L < 3; L++) {
-        const float TS = TSz[L];
-        ax[L] -= dy * FOCAL * par[L];
-        float ox = fmodf(ax[L] + t * sx_[L], TS), oy = fmodf(ay[L] + t * sy_[L] + hy * 0.5f, TS);
-        if (ox > 0.0f) ox -= TS;
-        if (oy > 0.0f) oy -= TS;
-        const float uk = (float)F3N / TS;
-        const int flipu = (L == 1), flipv = (L == 2);
-        const int ns = (int)ceilf(TS / 18.0f); const float STH = TS / (float)ns;                 // franjas que dividen exacto la lamina: ninguna cruza el borde de la textura
-        for (float yt = oy; yt < H; yt += TS)
-            for (int n = 0; n < ns; n++) {
-                float y = yt + n * STH, y1 = y + STH;
-                if (y1 <= 0.0f || y >= H) continue;
-                float ya = y < 0.0f ? 0.0f : y, yb = y1 > H ? H : y1, yc = (ya + yb) * 0.5f;
-                float prof;
-                if (L < 2) { float e = (yc - hy) / (H * 0.34f); prof = 0.34f + 0.66f * expf(-e * e); }       // capas del fondo: densas en el horizonte
-                else { float e = clampf((yc - hy) / (H * 0.55f) + 0.35f, 0.0f, 1.0f); prof = 0.22f + 0.78f * e * e * (3.0f - 2.0f * e); }   // capa cercana: mas fuerte hacia el suelo
-                float av = base[L] * prof * lk; if (av > 0.62f) av = 0.62f;
-                int A = (int)(av * 128.0f);
-                if (A < 2) continue;
-                u64 col = GS_SETREG_RGBAQ(128, 128, 128, A, 0);
-                float v0 = (ya - y) * uk, v1 = (yb - y) * uk + (n == ns - 1 ? 0.0f : 0.0f);
-                v0 += (float)n * STH * uk; v1 += (float)n * STH * uk;
-                if (flipv) { v0 = (float)F3N - v0; v1 = (float)F3N - v1; }
-                for (float x = ox; x < W; x += TS) {
-                    float xa = x < 0.0f ? 0.0f : x, xb = x + TS > W ? W : x + TS;
-                    if (xb <= xa) continue;
-                    float u0 = (xa - x) * uk, u1 = (xb - x) * uk;
-                    if (flipu) { u0 = (float)F3N - u0; u1 = (float)F3N - u1; }
-                    gsKit_prim_sprite_texture(gsGlobal, &fog3_tex, xa + VX, ya + VY, u0, v0, xb + VX, yb + VY, u1, v1, 16777000, col);
-                }
+        const float C = Cb[L] * (1.0f + 0.10f * sinf(0.043f * t + (float)L * 2.1f)), R = Rb[L] * rk;               // la rejilla respira: las zonas se expanden y se contraen
+        const int gi0 = (int)floorf((px - ox[L]) / C - R / C), gj0 = (int)floorf((pz - oz[L]) / C - R / C), nn = (int)(2.0f * R / C) + 2;
+        if (nn > 13) continue;
+        float w = 6.2831853f / prd[L];
+        float pu_ = 0.62f + 0.30f * sinf(w * t + (float)L * 2.0f) + 0.08f * sinf(w * t * 2.3f + (float)L);
+        float av = al0[L] * lk * clampf(pu_, 0.12f, 1.0f); if (av > 0.62f) av = 0.62f;
+        static F3V vv[14][14]; static unsigned char vok[14][14];
+        for (int j = 0; j <= nn; j++)
+            for (int i = 0; i <= nn; i++) {
+                float wx = ox[L] + (float)(gi0 + i) * C, wz = oz[L] + (float)(gj0 + j) * C;
+                float ddx = wx - px, ddz = wz - pz, d = sqrtf(ddx * ddx + ddz * ddz);
+                float rad = clampf((d - 1.5f) * (1.0f / 4.5f), 0.0f, 1.0f) * clampf((R - d) * (1.0f / (0.38f * R)), 0.0f, 1.0f);        // sin placa pegada a la cara, y se funde al llegar al borde
+                float cy0 = Hh[L] - cam_y, cz0 = ddx * fx + ddz * fz, cxv = ddx * rx + ddz * rz;
+                float cyv = cy0 * cpitch - cz0 * spitch, czv = cy0 * spitch + cz0 * cpitch;
+                { float q_ = cxv * cam_rc - cyv * cam_rs; cyv = cxv * cam_rs + cyv * cam_rc; cxv = q_; }
+                vv[j][i].x = cxv; vv[j][i].y = cyv; vv[j][i].z = czv; vv[j][i].a = av * rad * 128.0f;
+                vok[j][i] = 1;
+            }
+        for (int j = 0; j < nn; j++)
+            for (int i = 0; i < nn; i++) {
+                if (vv[j][i].a < 1.0f && vv[j][i + 1].a < 1.0f && vv[j + 1][i].a < 1.0f && vv[j + 1][i + 1].a < 1.0f) continue;
+                if (vv[j][i].z < 0.5f && vv[j][i + 1].z < 0.5f && vv[j + 1][i].z < 0.5f && vv[j + 1][i + 1].z < 0.5f) continue;
+                F3V q[4] = { vv[j][i], vv[j][i + 1], vv[j + 1][i + 1], vv[j + 1][i] };
+                float u0 = (float)((((gi0 + i) & 3)) * 16), v0 = (float)((((gj0 + j) & 3)) * 16);          // ventana de 16x16 texeles por celda: la textura de 64 abarca 4x4 celdas y da la vuelta sola
+                float qu[4] = { u0, u0 + 16.0f, u0 + 16.0f, u0 }, qv[4] = { v0, v0, v0 + 16.0f, v0 + 16.0f };
+                f3_emit(L, q, qu, qv, 0, 1, 2, night);
+                f3_emit(L, q, qu, qv, 0, 2, 3, night);
             }
     }
     gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
@@ -10688,7 +10743,7 @@ static void draw_glow(float wx, float wy, float wz, float rad, int r, int g, int
     { float qx = cxv * cam_rc - cyv * cam_rs; cyv = cxv * cam_rs + cyv * cam_rc; cxv = qx; }
     float sx = W * 0.5f + cxv / czv * FOCAL;
     float sy = H * 0.5f - cyv / czv * FOCAL;
-    float rp = clampf(rad / czv * FOCAL, glow_far ? 3.5f : 2.0f, 60.0f);
+    float rp = clampf(rad / czv * FOCAL, glow_far ? 6.0f : 2.0f, 60.0f);
     if (sx < -100 || sx > W + 100 || sy < -100 || sy > H + 100) return;
     {   // distancia maxima: lejos no se dibuja; cerca del limite se desvanece
         float d3 = sqrtf(dx * dx + dz * dz + cy0 * cy0);
@@ -10699,7 +10754,8 @@ static void draw_glow(float wx, float wy, float wz, float rad, int r, int g, int
     }
     u64 cc = GS_SETREG_RGBAQ(r, g, b, ba(ac), 0x00);
     u64 ce = GS_SETREG_RGBAQ(r, g, b, ba(0), 0x00);
-    const int Z = glow_z(czv, rad);      // profundidad real: lo tapan paredes, arboles y estructuras
+    int Z = glow_z(czv, rad);      // profundidad real: lo tapan paredes, arboles y estructuras
+    if (glow_far) Z = 16777100;    // lamparas de la alcantarilla: por encima de la oscuridad de pantalla (z 16777000) que antes las tapaba al alejarte; las paredes las tapa la linea de vista (los_to)
     static const float gc8[9] = { 1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f, 0.0f, 0.70710678f, 1.0f };
     static const float gs8[9] = { 0.0f, 0.70710678f, 1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f, 0.0f };
     for (int j = 0; j < 8; j++)
