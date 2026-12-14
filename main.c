@@ -96866,9 +96866,8 @@ static void map_legend(float x, float y, u64 col, const char *txt)
 }
 
 // Papel viejo: rejilla de triangulos gouraud (~900) con manchas suaves, bordes quemados y borde roto. Solo 2D, sin texturas ni alfa.
-static void map_paper(void)
+static void map_paper_at(float x0, float y0, float x1, float y1, float dz, int bg)     // dz sube la profundidad (para pintarlo sobre otra pantalla), bg: fondo de madera
 {
-    const float x0 = 6.0f, y0 = 3.0f, x1 = W - 6.0f, y1 = H - 3.0f;
     int nx = (int)((x1 - x0) / 24.0f) + 1, ny = (int)((y1 - y0) / 24.0f) + 1;
     if (nx > 40) nx = 40;
     if (ny > 30) ny = 30;
@@ -96895,7 +96894,7 @@ static void map_paper(void)
             if (pg[j][i] < 0) pg[j][i] = 0;
             if (pb[j][i] < 0) pb[j][i] = 0;
         }
-    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16776700, GS_SETREG_RGBAQ(30, 20, 12, 0x80, 0));      // fondo: madera oscura
+    if (bg) gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16776700.0f + dz, GS_SETREG_RGBAQ(30, 20, 12, 0x80, 0));      // fondo: madera oscura
     for (int j = 0; j < ny; j++)
         for (int i = 0; i < nx; i++) {
             float xa = x0 + (x1 - x0) * (float)i / (float)nx, xb = x0 + (x1 - x0) * (float)(i + 1) / (float)nx;
@@ -96904,30 +96903,32 @@ static void map_paper(void)
             u64 cb = GS_SETREG_RGBAQ(pr[j][i + 1], pg[j][i + 1], pb[j][i + 1], 0x80, 0);
             u64 cc = GS_SETREG_RGBAQ(pr[j + 1][i + 1], pg[j + 1][i + 1], pb[j + 1][i + 1], 0x80, 0);
             u64 cd = GS_SETREG_RGBAQ(pr[j + 1][i], pg[j + 1][i], pb[j + 1][i], 0x80, 0);
-            gsKit_prim_triangle_gouraud_3d(gsGlobal, xa, ya, 16776800.0f, xb, ya, 16776800.0f, xb, yb, 16776800.0f, ca, cb, cc);
-            gsKit_prim_triangle_gouraud_3d(gsGlobal, xa, ya, 16776800.0f, xb, yb, 16776800.0f, xa, yb, 16776800.0f, ca, cc, cd);
+            gsKit_prim_triangle_gouraud_3d(gsGlobal, xa, ya, (16776800.0f + dz), xb, ya, (16776800.0f + dz), xb, yb, (16776800.0f + dz), ca, cb, cc);
+            gsKit_prim_triangle_gouraud_3d(gsGlobal, xa, ya, (16776800.0f + dz), xb, yb, (16776800.0f + dz), xa, yb, (16776800.0f + dz), ca, cc, cd);
         }
     u64 bk = GS_SETREG_RGBAQ(30, 20, 12, 0x80, 0);                      // borde roto
     for (float x = x0; x < x1; x += 5.0f) {
         unsigned ht = hash2((int)x + 11, 3), hb = hash2((int)x + 29, 7);
-        gsKit_prim_sprite(gsGlobal, x, y0, x + 5.0f, y0 + (float)(ht & 3) * 0.8f, 16776900, bk);
+        gsKit_prim_sprite(gsGlobal, x, y0, x + 5.0f, y0 + (float)(ht & 3) * 0.8f, 16776900.0f + dz, bk);
         float d = (float)(hb & 7) * 0.7f + ((hb >> 5) % 11 == 0 ? 4.0f : 0.0f);
-        gsKit_prim_sprite(gsGlobal, x, y1 - d, x + 5.0f, y1, 16776900, bk);
+        gsKit_prim_sprite(gsGlobal, x, y1 - d, x + 5.0f, y1, 16776900.0f + dz, bk);
     }
     for (float y = y0; y < y1; y += 5.0f) {
         unsigned hl = hash2(5, (int)y + 13), hr = hash2(17, (int)y + 31);
-        gsKit_prim_sprite(gsGlobal, x0, y, x0 + (float)(hl & 3) * 0.8f, y + 5.0f, 16776900, bk);
-        gsKit_prim_sprite(gsGlobal, x1 - (float)(hr & 3) * 0.8f, y, x1, y + 5.0f, 16776900, bk);
+        gsKit_prim_sprite(gsGlobal, x0, y, x0 + (float)(hl & 3) * 0.8f, y + 5.0f, 16776900.0f + dz, bk);
+        gsKit_prim_sprite(gsGlobal, x1 - (float)(hr & 3) * 0.8f, y, x1, y + 5.0f, 16776900.0f + dz, bk);
     }
     for (int i = 0; i < 40; i++) {                                      // manchitas de humedad / oxido
         unsigned h = hash2(i * 31 + 7, 4421);
         float sx = x0 + 10.0f + (float)(h % (unsigned)(x1 - x0 - 20.0f)), sy = y0 + 10.0f + (float)((h >> 12) % (unsigned)(y1 - y0 - 20.0f));
         float r = 1.0f + (float)((h >> 8) & 3);
-        gsKit_prim_sprite(gsGlobal, sx, sy, sx + r, sy + r, 16776850, GS_SETREG_RGBAQ(176, 124, 66, 0x80, 0));
+        gsKit_prim_sprite(gsGlobal, sx, sy, sx + r, sy + r, 16776850.0f + dz, GS_SETREG_RGBAQ(176, 124, 66, 0x80, 0));
     }
-    gsKit_prim_sprite(gsGlobal, W * 0.5f - 1.0f, y0, W * 0.5f, y1, 16776860, GS_SETREG_RGBAQ(190, 164, 112, 0x80, 0));      // dobleces
-    gsKit_prim_sprite(gsGlobal, x0, H * 0.5f - 1.0f, x1, H * 0.5f, 16776860, GS_SETREG_RGBAQ(194, 170, 118, 0x80, 0));
+    gsKit_prim_sprite(gsGlobal, W * 0.5f - 1.0f, y0, W * 0.5f, y1, 16776860.0f + dz, GS_SETREG_RGBAQ(190, 164, 112, 0x80, 0));      // dobleces
+    gsKit_prim_sprite(gsGlobal, x0, H * 0.5f - 1.0f, x1, H * 0.5f, 16776860.0f + dz, GS_SETREG_RGBAQ(194, 170, 118, 0x80, 0));
 }
+
+static void map_paper(void) { map_paper_at(6.0f, 3.0f, W - 6.0f, H - 3.0f, 0.0f, 1); }
 
 static void draw_map_screen(void)
 {
@@ -97314,11 +97315,13 @@ static void draw_pap_hand(float t)
     rd_oz = 0.34f;
     vm_mode = 1;
     {
-        static const float paper[2][3] = { { 226.f, 214.f, 178.f }, { 200.f, 218.f, 226.f } }, ink[3] = { 40.f, 30.f, 28.f }, band[2][3] = { { 150.f, 60.f, 40.f }, { 50.f, 90.f, 150.f } };
+        static const float paper[2][3] = { { 214.f, 190.f, 140.f }, { 196.f, 190.f, 144.f } }, ink[3] = { 62.f, 34.f, 16.f }, band[2][3] = { { 140.f, 58.f, 36.f }, { 70.f, 88.f, 110.f } }, burn[3] = { 150.f, 104.f, 56.f }, stain[3] = { 176.f, 128.f, 70.f };
         static const unsigned char seg[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };   // a b c d e f g = bits 0..6
         float sk[3] = { hand_col[4][0], hand_col[4][1], hand_col[4][2] }, sk2[3] = { hand_col[2][0], hand_col[2][1], hand_col[2][2] };
         rd_rect(-0.062f, -0.080f, 0.062f, 0.080f, 0.0f, paper[id & 1]);
         rd_rect(-0.062f, 0.058f, 0.062f, 0.080f, -0.001f, band[id & 1]);                         // franja de color del papel
+        rd_rect(-0.062f, -0.080f, 0.062f, -0.070f, -0.0005f, burn); rd_rect(-0.062f, -0.080f, -0.054f, 0.058f, -0.0005f, burn); rd_rect(0.054f, -0.080f, 0.062f, 0.058f, -0.0005f, burn);   // bordes quemados
+        rd_rect(-0.040f, -0.064f, -0.022f, -0.050f, -0.0008f, stain); rd_rect(0.030f, 0.020f, 0.046f, 0.034f, -0.0008f, stain); rd_rect(-0.050f, 0.030f, -0.038f, 0.040f, -0.0008f, stain);   // manchas
         int num = code_num[id & 1], dig[4] = { (num / 1000) % 10, (num / 100) % 10, (num / 10) % 10, num % 10 };
         const float dw = 0.024f, dh = 0.052f, th = 0.0045f, gap = 0.004f, x00 = -0.5f * (4.0f * dw + 3.0f * gap), y0 = -0.040f;
         for (int d = 0; d < 4; d++) {
@@ -97746,7 +97749,7 @@ static void draw_lore_big(void)
     int sc = (W >= 600.0f) ? 2 : 1;
     float lh = 18.0f * (float)sc, ty = y0 + (ph - lh * 3.0f) * 0.5f;
     for (int i = 0; i < 3; i++) draw_text((W - text_w(ln[i], sc)) * 0.5f, ty + lh * (float)i, ln[i], sc, GS_SETREG_RGBAQ(50, 36, 28, 0x80, 0));
-    draw_text_c(y0 + ph - 18.0f, "CUADRADO: CERRAR", 1, GS_SETREG_RGBAQ(90, 60, 40, 0x80, 0));
+    draw_text_c(y0 + ph - 18.0f, "CUADRADO: CERRAR", 1, GS_SETREG_RGBAQ(70, 36, 14, 0x80, 0));
 }
 
 static void draw_note_big(void)
@@ -97756,16 +97759,14 @@ static void draw_note_big(void)
         "JUNTOS SUMAN QUINCE.", "EL PRIMERO ES EL DOBLE DEL SEGUNDO.", "EL TERCERO NACIO MAYOR QUE TODOS.", "EL ULTIMO NO TIENE PAREJA.", "",
         "DESPIERTALOS DE IZQUIERDA A DERECHA.", "LA TIERRA CUENTA DE UNO EN UNO." };
     const int nl = (int)(sizeof ln / sizeof ln[0]);
-    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777100, GS_SETREG_RGBAQ(0, 0, 0, 0xB0, 0));
+    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16776980, GS_SETREG_RGBAQ(0, 0, 0, 0xB0, 0));
     float pw = W * 0.86f, ph = H * 0.86f, x0 = (W - pw) * 0.5f, y0 = (H - ph) * 0.5f;
-    gsKit_prim_sprite(gsGlobal, x0 - 3.0f, y0 - 3.0f, x0 + pw + 3.0f, y0 + ph + 3.0f, 16777101, GS_SETREG_RGBAQ(70, 50, 30, 0x80, 0));
-    gsKit_prim_sprite(gsGlobal, x0, y0, x0 + pw, y0 + ph, 16777102, GS_SETREG_RGBAQ(222, 208, 170, 0x80, 0));
-    gsKit_prim_sprite(gsGlobal, x0, y0, x0 + 26.0f, y0 + 20.0f, 16777103, GS_SETREG_RGBAQ(0, 0, 0, 0xB0, 0));                                          // esquina rota
+    map_paper_at(x0, y0, x0 + pw, y0 + ph, 210.0f, 0);                                 // mismo papel viejo del mapa
     int sc = (W >= 600.0f) ? 2 : 1;
     float lh = 14.0f * (float)sc, ty = y0 + (ph - lh * (float)nl) * 0.5f;
-    gsKit_prim_sprite(gsGlobal, x0 + pw * 0.74f, ty + lh * 3.0f + 2.0f, x0 + pw * 0.94f, ty + lh * 3.0f + lh * 0.8f, 16777102, GS_SETREG_RGBAQ(130, 22, 20, 0x80, 0));   // mancha de sangre (en el renglon vacio, no tapa el texto)
+    gsKit_prim_sprite(gsGlobal, x0 + pw * 0.74f, ty + lh * 3.0f + 2.0f, x0 + pw * 0.94f, ty + lh * 3.0f + lh * 0.8f, 16777120, GS_SETREG_RGBAQ(130, 22, 20, 0x80, 0));   // mancha de sangre (en el renglon vacio, no tapa el texto)
     for (int i = 0; i < nl; i++) if (ln[i][0]) draw_text((W - text_w(ln[i], sc)) * 0.5f, ty + lh * (float)i, ln[i], sc, GS_SETREG_RGBAQ(50, 36, 28, 0x80, 0));
-    draw_text_c(y0 + ph - 18.0f, "CUADRADO: CERRAR", 1, GS_SETREG_RGBAQ(90, 60, 40, 0x80, 0));
+    draw_text_c(y0 + ph - 18.0f, "CUADRADO: CERRAR", 1, GS_SETREG_RGBAQ(70, 36, 14, 0x80, 0));
 }
 
 static void draw_give_menu(void)
@@ -98298,21 +98299,75 @@ static void setup_ui(const char *title, int sel, int diff, int diff_locked, cons
     }
 }
 
+// ---- Fondo del menu principal: tomas lentas de camara por el mapa, como el menu de Silent Hill Origins ----
+// Cada toma dura ~7 s: la camara avanza muy despacio hacia el edificio (plano casi fijo), entre una toma y otra se funde a negro. Se dibuja el MISMO mundo del juego
+// (mismas funciones de dibujo, sin HUD ni manos), de dia pero con niebla gris y un tinte verde oliva oscuro encima, asi queda sombrio como la referencia.
+typedef struct { int layer; float c0[3], c1[3], t0[3], t1[3]; float mx, mz; } MenuShot;      // layer, camara inicio/fin, objetivo inicio/fin, monstruo (mz<0: no hay)
+static const MenuShot menu_shots[] = {
+    { 0, { 58.0f, 1.5f, 106.0f }, { 58.0f, 1.5f, 97.0f }, { 58.0f, 3.2f, 79.0f }, { 58.0f, 3.5f, 79.0f }, 0.0f, -1.0f },                // iglesia
+    { 0, { 64.0f, 1.5f, 306.0f }, { 64.0f, 1.4f, 298.0f }, { 64.0f, 2.2f, 276.0f }, { 66.0f, 2.4f, 276.0f }, 0.0f, -1.0f },            // cabana
+    { 1, { 192.0f, 1.4f, 310.0f }, { 184.0f, 1.4f, 310.0f }, { 168.0f, 1.6f, 310.0f }, { 168.0f, 1.8f, 310.0f }, 0.0f, -1.0f },       // alcantarilla, hacia una lampara
+    { 0, { 234.0f, 1.6f, 324.0f }, { 227.0f, 1.6f, 317.0f }, { 234.0f, 3.6f, 288.0f }, { 234.0f, 3.2f, 288.0f }, 0.0f, -1.0f },       // supermercado
+    { 0, { 324.0f, 1.5f, 370.0f }, { 324.0f, 1.6f, 361.0f }, { 324.0f, 2.8f, 342.0f }, { 324.0f, 3.0f, 342.0f }, 0.0f, -1.0f },            // granja
+};
+#define MENU_NSHOT ((int)(sizeof(menu_shots) / sizeof(menu_shots[0])))
+#define MENU_SHOT_FR 420
 static void menu_bg_main(void)
 {
-    fog2_on = 0;
-    cam_rc = 1.0f; cam_rs = 0.0f;
-    px = 0.0f; pz = 0.0f; yaw = 0.0f; pitch = 0.0f; cpitch = 1.0f; spitch = 0.0f;
-    fx = 0.0f; fz = 1.0f; rx = 1.0f; rz = 0.0f; cam_y = 1.5f; foot_y = 0.0f;
-    flash_on = 1; amb_r = 30.0f; light_flick = 1.0f; cur_layer = 0; climbing = 0;
-    sx_ = 1.0f; sz_ = 3.6f; mon_y = 0.0f; mon_spd = 1.6f; mon_runf = 0.0f; mon_phase += 1.6f * (1.0f / 60.0f) * 3.0f;
-    gsKit_clear(gsGlobal, SKY);
-    draw_stars();
-    draw_monster(0.0f);
-    gsKit_set_primalpha(gsGlobal, BLEND_STD, 0);         // el haz de la linterna tambien en el menu:
-    gsGlobal->PrimAlphaEnable = GS_SETTING_ON;           // si el circulo sale oscuro, usa INVERTIR LUZ
-    draw_spot_overlay();
+    static unsigned int mt;
+    mt++;
+    const int si = (int)((mt / MENU_SHOT_FR) % (unsigned)MENU_NSHOT);
+    const MenuShot *S = &menu_shots[si];
+    float u = (float)(mt % MENU_SHOT_FR) / (float)MENU_SHOT_FR, us = u * u * (3.0f - 2.0f * u);
+    float cxp = S->c0[0] + (S->c1[0] - S->c0[0]) * us, cyp = S->c0[1] + (S->c1[1] - S->c0[1]) * us, czp = S->c0[2] + (S->c1[2] - S->c0[2]) * us;
+    float txp = S->t0[0] + (S->t1[0] - S->t0[0]) * us, typ = S->t0[1] + (S->t1[1] - S->t0[1]) * us, tzp = S->t0[2] + (S->t1[2] - S->t0[2]) * us;
+    const float tt = (float)mt * (1.0f / 60.0f);
+    cxp += 0.05f * sinf(tt * 0.7f); cyp += 0.03f * sinf(tt * 0.9f + 1.0f);                          // respiracion de la camara
+    const int sv_state = state, sv_day = spec_day, sv_flash = flash_on, sv_climb = climbing, sv_f3 = fog3_lv, sv_f1 = fog_lv, sv_see = see_down;
+    state = 0; spec_day = 1; flash_on = 0; climbing = 0; fog3_lv = 0; fog_lv = 0; see_down = 0;
+    cur_layer = S->layer; light_flick = 1.0f; amb_r = 30.0f;
+    const float yb = S->layer ? SEWER_Y : 0.0f;
+    px = cxp; pz = czp; cam_y = yb + cyp; foot_y = yb;
+    { float ddx = txp - cxp, ddz = tzp - czp, dd = sqrtf(ddx * ddx + ddz * ddz); if (dd < 0.1f) dd = 0.1f;
+      float el = atan2f(typ - cyp, dd);
+      fx = ddx / dd; fz = ddz / dd; rx = fz; rz = -fx; yaw = atan2f(fx, fz); pitch = el; cpitch = cosf(el); spitch = sinf(el); cam_rc = 1.0f; cam_rs = 0.0f; }
+    if (S->mz > 0.0f) { sx_ = S->mx; sz_ = S->mz; mlayer = cur_layer; mon_y = yb; mon_spd = 0.25f; mon_runf = 0.0f; mon_cover = 0.0f; mon_blind_t = 0.0f; mon_phase += 0.01f; }
+    else { sx_ = -300.0f; sz_ = -300.0f; }
+    occ_reset(); occ_last_pl = pl_cur; occ_px_ = px; occ_pz_ = pz; occ_cy_ = cam_y;
+    lights_prepare();
+    draw_lim = 120.0f;                                                                              // de dia con niebla: se ve lejos pero se funde con el gris
+    fog2_on = (S->layer == 0);
+    if (fog2_on) { fog2_s = 6.0f; fog2_inv = 1.0f / 70.0f; fog2_r = 168.0f; fog2_g = 176.0f; fog2_b = 166.0f; }
+    if (fog2_on) gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(168, 176, 166, 0x80, 0)); else gsKit_clear(gsGlobal, BLACK);
+    if (cur_layer == 0) draw_trees();
+    draw_layer(cur_layer);
+    draw_props(tt); draw_market_goods(); draw_garita(tt); draw_cave_mtn(); draw_pumps();
+    draw_supermarket(tt); draw_cabin(tt); draw_hut(tt); draw_shelter(tt); draw_barn(tt);
+    draw_graves(); draw_holes(); draw_church(); draw_candles(); draw_christ(); draw_chimney(); draw_rocks(); draw_dw(tt);
+    draw_lamps(); draw_doors();
+    if (mlayer == cur_layer && S->mz > 0.0f) draw_monster(tt);
+    gsKit_set_primalpha(gsGlobal, BLEND_STD, 0);
+    gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
+    draw_sewer_water(tt); draw_sewer_holes(); draw_drips(tt);
+    draw_neon_flush(); draw_glows(tt);
+    // tinte verde oliva oscuro + vineta + fundido a negro entre tomas
+    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777050, GS_SETREG_RGBAQ(22, 34, 18, ba(78), 0));
+    {   const float bw = W * 0.30f, bh = H * 0.34f; const int ea = ba(104);
+        u64 dk = GS_SETREG_RGBAQ(0, 0, 0, ea, 0), cl = GS_SETREG_RGBAQ(0, 0, 0, 0, 0);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, 0.0f, 0.0f, 16777060, bw, 0.0f, 16777060, 0.0f, H, 16777060, dk, cl, dk);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, bw, 0.0f, 16777060, bw, H, 16777060, 0.0f, H, 16777060, cl, cl, dk);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, W, 0.0f, 16777060, W - bw, 0.0f, 16777060, W, H, 16777060, dk, cl, dk);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, W - bw, 0.0f, 16777060, W - bw, H, 16777060, W, H, 16777060, cl, cl, dk);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, 0.0f, 0.0f, 16777060, W, 0.0f, 16777060, 0.0f, bh, 16777060, dk, dk, cl);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, W, 0.0f, 16777060, W, bh, 16777060, 0.0f, bh, 16777060, dk, cl, cl);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, 0.0f, H, 16777060, W, H, 16777060, 0.0f, H - bh, 16777060, dk, dk, cl);
+        gsKit_prim_triangle_gouraud_3d(gsGlobal, W, H, 16777060, W, H - bh, 16777060, 0.0f, H - bh, 16777060, dk, cl, cl);
+    }
+    {   float fr = (float)(mt % MENU_SHOT_FR), fa = fminf(fr, (float)MENU_SHOT_FR - fr) / 40.0f;
+        if (fa < 1.0f) gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777070, GS_SETREG_RGBAQ(0, 0, 0, ba((int)(255.0f * (1.0f - fa))), 0)); }
     gsGlobal->PrimAlphaEnable = GS_SETTING_OFF;
+    fog2_on = 0;
+    state = sv_state; spec_day = sv_day; flash_on = sv_flash; climbing = sv_climb; fog3_lv = sv_f3; fog_lv = sv_f1; see_down = sv_see;
 }
 
 static void menu_dim(void)       // oscurece la pantalla (fondo de pausa)
@@ -101506,7 +101561,9 @@ static void menu_frame(u32 newp, float lv, int frame)
         draw_text_c(H - 50.0f, "< >   X", 3, hint_c);
     }
     if (screen == SC_MAIN) {
-        draw_text_c(50.0f, "HORROR BETA", 6, title_c);
+        ui_cx = W * 0.27f;                                    // titulo arriba a la izquierda, como el logo de la referencia
+        draw_text_c(40.0f, "HORROR BETA", 6, title_c);
+        ui_cx = -1.0f;
         static const char *it[7] = { "1 JUGADOR", "2 JUGADORES", "ONLINE", "2 JUG. POR CABLE", "OPCIONES", "MODO SECRETO", "SALIR" };
         ui_cx = W * 0.30f;                                    // la lista va a la izquierda: el monstruo se ve a la derecha
         for (int i = 0; i < 7; i++) {
