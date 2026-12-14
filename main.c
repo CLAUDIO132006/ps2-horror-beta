@@ -10749,7 +10749,7 @@ static void draw_glow(float wx, float wy, float wz, float rad, int r, int g, int
     { float qx = cxv * cam_rc - cyv * cam_rs; cyv = cxv * cam_rs + cyv * cam_rc; cxv = qx; }
     float sx = W * 0.5f + cxv / czv * FOCAL;
     float sy = H * 0.5f - cyv / czv * FOCAL;
-    float rp = clampf(rad / czv * FOCAL, glow_far ? 6.0f : 2.0f, 60.0f);
+    float rp = clampf(rad / czv * FOCAL, glow_far == 2 ? 20.0f : (glow_far ? 6.0f : 2.0f), 60.0f);
     if (sx < -100 || sx > W + 100 || sy < -100 || sy > H + 100) return;
     {   // distancia maxima: lejos no se dibuja; cerca del limite se desvanece
         float d3 = sqrtf(dx * dx + dz * dz + cy0 * cy0);
@@ -28277,6 +28277,17 @@ static void lights_prepare(void)
         if (fa > 0.0f) { fa *= 0.6f; if (fa > lamp_at_me) lamp_at_me = fa > 0.4f ? 0.4f : fa; }
         { float vs = (50.0f - dd) / 15.0f; if (vs > 1.0f) vs = 1.0f; if (vs > fire_vis) fire_vis = vs; }
     }
+    if (cur_layer == 1 || climbing) {                          // lamparas de la alcantarilla: igual que los postes, si estan a la vista (hasta ~100 m) la oscuridad de pantalla se aclara y su luz se ve de lejos con la linterna apagada
+        static unsigned char lp_los[8]; static int lp_fr = -4;
+        const int nl = (int)(sizeof(lp_pos) / sizeof(lp_pos[0]));
+        if (frame_no - lp_fr >= 4 || frame_no < lp_fr) { lp_fr = frame_no; for (int n = 0; n < nl && n < 8; n++) lp_los[n] = (unsigned char)los_to(lp_pos[n][0], lp_pos[n][1], 0.6f); }      // la linea de vista se revisa cada 4 cuadros
+        for (int n = 0; n < nl && n < 8; n++) {
+            float ex = lp_pos[n][0] - px, ez = lp_pos[n][1] - pz, dd = sqrtf(ex * ex + ez * ez);
+            if (!lp_los[n] && dd > 3.0f) continue;
+            float vs = (100.0f - dd) / 30.0f; if (vs > 1.0f) vs = 1.0f;
+            if (vs > fire_vis) fire_vis = vs;
+        }
+    }
     fog_s = draw_lim * 0.68f; fog_inv = 1.0f / (draw_lim * 0.30f + 0.001f);      // niebla: llena justo antes del limite
     fog2_on = ((fog2_lv > 0 || fog3_lv > 0) && cur_layer == 0 && !climbing && state != 1);
     if (fog2_on) {                                                               // NIEBLA 2: arranca cerca y casi tapa todo antes del limite de dibujo (los lejanos desaparecen)
@@ -28472,7 +28483,8 @@ static void draw_glows(float t)
         if (b->period > 0.0f && fmodf(t + b->x * 0.37f, b->period) > b->period * 0.18f) continue;
         if (b->los && !los_to(b->x, b->z, 0.6f)) continue;
         glow_far = far_;
-        draw_glow(b->x, b->y, b->z, b->rad, b->r, b->g, b->b, b->ac);
+        if (!far_) draw_glow(b->x, b->y, b->z, b->rad, b->r, b->g, b->b, b->ac);      // sin el punto brillante en las lamparas de la alcantarilla (ahorra dibujo); queda solo el halo suave
+        if (far_) { glow_far = 2; draw_glow(b->x, b->y, b->z, b->rad * 2.4f, b->r, b->g, b->b, (int)((float)b->ac * 0.55f)); }      // halo grande y suave: de lejos la luz se ve como un resplandor, no como un punto
         glow_far = 0;
     }
     draw_candle_flames(t);
