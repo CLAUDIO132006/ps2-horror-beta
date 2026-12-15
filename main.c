@@ -7505,6 +7505,28 @@ static void draw_layer(int layer)
                     float tw_ = (float)(hw_ & 15) * (1.0f / 15.0f);
                     wc[0] *= 0.78f + 0.60f * tw_; wc[1] *= 1.02f - 0.15f * tw_; wc[2] *= 0.80f - 0.30f * tw_;
                 }
+                if (ni.win && layer == 0 && (d == 0 || d == 2)) {          // el muro es de una celda de grosor: la ventana era un tunel sin paredes (se veia el vacio entre las dos caras). Se le ponen jamba, alfeizar y dintel
+                    int ox_ = nx + (d == 2), oz_ = nz - (d == 0);
+                    char och = (ox_ < 0 || oz_ < 0 || ox_ >= MW || oz_ >= MH) ? 'F' : m[oz_][ox_];
+                    if (cell_info(och, layer).kind != 2) {
+                        float wh_ = ni.wallh + (fy - bfy);
+                        float u0_ = ni.win == 1 ? 0.25f : 0.36f, u1_ = ni.win == 1 ? 0.75f : 0.64f, w0_ = ni.win == 1 ? 1.0f : 1.4f, w1_ = ni.win == 1 ? 2.2f : wh_ - 0.8f;
+                        float hd_ = CS * 0.5f, ey_ = 0.12f;
+                        if (d == 0) {
+                            float xa_ = x0 + u0_ * CS, xb_ = x0 + u1_ * CS, mx_ = (xa_ + xb_) * 0.5f, hw2_ = (xb_ - xa_) * 0.5f, mz_ = z0 - hd_;
+                            box_rot(mx_, mz_, 0.0f, 0.0f, 0.0f, hw2_, hd_, bfy + w0_ - ey_, bfy + w0_, wc, 0.0f);
+                            box_rot(mx_, mz_, 0.0f, 0.0f, 0.0f, hw2_, hd_, bfy + w1_, bfy + w1_ + ey_, wc, 0.0f);
+                            box_rot(xa_ - 0.06f, mz_, 0.0f, 0.0f, 0.0f, 0.06f, hd_, bfy + w0_, bfy + w1_, wc, 0.0f);
+                            box_rot(xb_ + 0.06f, mz_, 0.0f, 0.0f, 0.0f, 0.06f, hd_, bfy + w0_, bfy + w1_, wc, 0.0f);
+                        } else {
+                            float za_ = z0 + u0_ * CS, zb_ = z0 + u1_ * CS, mz_ = (za_ + zb_) * 0.5f, hw2_ = (zb_ - za_) * 0.5f, mx_ = x1 + hd_;
+                            box_rot(mx_, mz_, 0.0f, 0.0f, 0.0f, hd_, hw2_, bfy + w0_ - ey_, bfy + w0_, wc, 0.0f);
+                            box_rot(mx_, mz_, 0.0f, 0.0f, 0.0f, hd_, hw2_, bfy + w1_, bfy + w1_ + ey_, wc, 0.0f);
+                            box_rot(mx_, za_ - 0.06f, 0.0f, 0.0f, 0.0f, hd_, 0.06f, bfy + w0_, bfy + w1_, wc, 0.0f);
+                            box_rot(mx_, zb_ + 0.06f, 0.0f, 0.0f, 0.0f, hd_, 0.06f, bfy + w0_, bfy + w1_, wc, 0.0f);
+                        }
+                    }
+                }
                 if (d == 0)      wall_face(x0, z0, x1, z0, bfy, ni.wallh + (fy - bfy), wc, n, ni.win);
                 else if (d == 1) wall_face(x0, z1, x1, z1, bfy, ni.wallh + (fy - bfy), wc, n, ni.win);
                 else if (d == 2) wall_face(x1, z0, x1, z1, bfy, ni.wallh + (fy - bfy), wc, n, ni.win);
@@ -9177,6 +9199,7 @@ static void draw_church(void)
         vv[i] = mk(X0 + (float)ch_v[i][0] * S, (float)ch_v[i][1] * S, Z0 + (float)ch_v[i][2] * S, white, 0.0f);
     for (int k = 0; k < CH_NT; k++) {
         const unsigned short *t = ch_t[k];
+        if (ch_v[t[0]][1] <= 0 && ch_v[t[1]][1] <= 0 && ch_v[t[2]][1] <= 0) continue;      // triangulos enterrados bajo el suelo: nunca se ven
         const float *c = cc[t[3]];
         float sh = (float)t[4] / 255.0f;
         V v[3];
@@ -10674,18 +10697,22 @@ static void draw_fog3(float t)
 {
     if (fog3_lv <= 0 || cur_layer != 0 || climbing || state == 1) return;
     if (!fog3_prepare()) return;
-    static const float Cb[3] = { 11.0f, 7.5f, 15.0f }, Rb[3] = { 44.0f, 34.0f, 50.0f }, Hh[3] = { 0.30f, 0.90f, 1.70f };        // celda (m), alcance (m), altura (m)
-    static const float spd[3] = { 0.55f, 0.90f, 0.35f }, hd[3] = { 0.35f, 2.60f, -1.00f }, al0[3] = { 0.50f, 0.44f, 0.30f };      // deriva (m/s), rumbo base, densidad
-    static const float prd[3] = { 23.0f, 17.0f, 31.0f }, mrt[3] = { 1.0f / 15.0f, 1.0f / 11.0f, 1.0f / 19.0f };               // periodo del latido (s), ritmo de la mezcla de claves
-    static float ox[3], oz[3], lt; static int lfr = -1;
+    static const float Cb[4] = { 11.0f, 7.5f, 15.0f, 19.0f }, Rb[4] = { 44.0f, 34.0f, 50.0f, 58.0f }, Hh[4] = { 0.30f, 0.90f, 1.70f, 2.60f };      // la capa 4 es la niebla AMBIENTE: alta, enorme y muy tenue (reusa la textura de la capa 1: no gasta RAM)        // celda (m), alcance (m), altura (m)
+    static const float spd[4] = { 0.55f, 0.90f, 0.35f, 0.24f }, hd[4] = { 0.35f, 2.60f, -1.00f, 1.90f }, al0[4] = { 0.50f, 0.44f, 0.30f, 0.15f };      // deriva (m/s), rumbo base, densidad
+    static const float prd[4] = { 23.0f, 17.0f, 31.0f, 41.0f }, mrt[3] = { 1.0f / 15.0f, 1.0f / 11.0f, 1.0f / 19.0f };               // periodo del latido (s), ritmo de la mezcla de claves
+    static float ox[4], oz[4], lt; static int lfr = -1;
+    static float pvx[4], pvz[4], ppx[4], ppz[4], ptt[4]; static int pvf[4];      // velocidad suavizada de cada jugador: la niebla se arrastra a su alrededor
+    { const int pl_ = (pl_cur >= 0 && pl_cur < 4) ? pl_cur : 0;
+      if (pvf[pl_] != frame_no) { float dt_ = t - ptt[pl_]; if (dt_ > 0.001f && dt_ < 0.25f) { pvx[pl_] += ((px - ppx[pl_]) / dt_ - pvx[pl_]) * 0.12f; pvz[pl_] += ((pz - ppz[pl_]) / dt_ - pvz[pl_]) * 0.12f; } else { pvx[pl_] = 0.0f; pvz[pl_] = 0.0f; } pvf[pl_] = frame_no; ppx[pl_] = px; ppz[pl_] = pz; ptt[pl_] = t; } }
+    const float vpx = pvx[(pl_cur >= 0 && pl_cur < 4) ? pl_cur : 0], vpz = pvz[(pl_cur >= 0 && pl_cur < 4) ? pl_cur : 0];
     const int night = !spec_day;
     if (frame_no != lfr) {                                  // una vez por cuadro (en 2 jugadores esta funcion se llama por vista)
         lfr = frame_no;
         float dt = t - lt; lt = t; if (dt < 0.0f || dt > 0.2f) dt = 1.0f / 60.0f;
-        for (int L = 0; L < 3; L++) {
+        for (int L = 0; L < 4; L++) {
             float h = hd[L] + 0.9f * sinf(0.021f * t + (float)L * 1.9f) + 0.4f * sinf(0.057f * t + (float)L);                 // el rumbo cambia lento y de forma irregular
             ox[L] += spd[L] * (0.75f + 0.25f * sinf(0.13f * t + (float)L)) * cosf(h) * dt; oz[L] += spd[L] * (0.75f + 0.25f * sinf(0.13f * t + (float)L)) * sinf(h) * dt;
-            if (((frame_no + 2 * L) % 6) == 0) {              // textura viva: mezcla de dos claves vecinas, escalonada entre capas
+            if (L < 3 && ((frame_no + 2 * L) % 6) == 0) {              // textura viva: mezcla de dos claves vecinas, escalonada entre capas
                 float ph = t * mrt[L] + (float)L * 1.3f, fl = floorf(ph), fr = ph - fl; fr = fr * fr * (3.0f - 2.0f * fr);
                 int i0 = ((int)fl + L) & 3, i1 = (i0 + 1) & 3, mi = (int)(fr * 256.0f);
                 const unsigned char *A = fog3_key[i0], *B = fog3_key[i1];
@@ -10701,7 +10728,7 @@ static void draw_fog3(float t)
     gsKit_set_primalpha(gsGlobal, BLEND_STD, 0);
     gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
     const float lk = fog3_lv == 2 ? 1.30f : 0.85f, rk = view_part ? 0.72f : 1.0f;
-    for (int L = 0; L < 3; L++) {
+    for (int L = 0; L < (view_part ? 3 : 4); L++) {      // en 2 jugadores no se dibuja la capa ambiente
         const float C = Cb[L] * (1.0f + 0.10f * sinf(0.043f * t + (float)L * 2.1f)), R = Rb[L] * rk;               // la rejilla respira: las zonas se expanden y se contraen
         const int gi0 = (int)floorf((px - ox[L]) / C - R / C), gj0 = (int)floorf((pz - oz[L]) / C - R / C), nn = (int)(2.0f * R / C) + 2;
         if (nn > 13) continue;
@@ -10712,7 +10739,14 @@ static void draw_fog3(float t)
         for (int j = 0; j <= nn; j++)
             for (int i = 0; i <= nn; i++) {
                 float wx = ox[L] + (float)(gi0 + i) * C, wz = oz[L] + (float)(gj0 + j) * C;
+                { float wx0_ = wx; wx += 0.13f * C * sinf(wz * 0.105f + t * 0.23f + (float)L * 1.3f); wz += 0.13f * C * sinf(wx0_ * 0.127f - t * 0.19f + (float)L * 2.4f); }     // cada zona se desliza a su aire: el campo de movimiento no es uniforme
                 float ddx = wx - px, ddz = wz - pz, d = sqrtf(ddx * ddx + ddz * ddz);
+                if (d < 7.0f && d > 0.01f) {                         // el jugador aparta la niebla: la empuja hacia afuera y la arrastra un poco en su direccion de marcha
+                    float pk_ = 1.0f - d * (1.0f / 7.0f); pk_ *= pk_;
+                    float inv_ = 1.0f / d, ps_ = 1.3f * pk_;
+                    wx += ddx * inv_ * ps_ + vpx * 0.22f * pk_; wz += ddz * inv_ * ps_ + vpz * 0.22f * pk_;
+                    ddx = wx - px; ddz = wz - pz;
+                }
                 float rad = clampf((d - 1.5f) * (1.0f / 4.5f), 0.0f, 1.0f) * clampf((R - d) * (1.0f / (0.62f * R)), 0.0f, 1.0f);        // sin placa pegada a la cara; se funde desde bien cerca, asi no se apila una franja en el horizonte
                 // ZONAS: 3 ondas con direccion y ritmo propios (distintas en cada capa y distintas de la deriva de la textura) dejan acumulaciones de niebla con huecos
                 // entre ellas; cada acumulacion tiene su propia densidad y se desplaza por su cuenta. Cuesta 3 senos por vertice de la rejilla (unos 300 por cuadro).
@@ -10733,8 +10767,8 @@ static void draw_fog3(float t)
                 F3V q[4] = { vv[j][i], vv[j][i + 1], vv[j + 1][i + 1], vv[j + 1][i] };
                 float u0 = (float)((((gi0 + i) & 3)) * 16), v0 = (float)((((gj0 + j) & 3)) * 16);          // ventana de 16x16 texeles por celda: la textura de 64 abarca 4x4 celdas y da la vuelta sola
                 float qu[4] = { u0, u0 + 16.0f, u0 + 16.0f, u0 }, qv[4] = { v0, v0, v0 + 16.0f, v0 + 16.0f };
-                f3_emit(L, q, qu, qv, 0, 1, 2, night);
-                f3_emit(L, q, qu, qv, 0, 2, 3, night);
+                f3_emit(L < 3 ? L : 0, q, qu, qv, 0, 1, 2, night);
+                f3_emit(L < 3 ? L : 0, q, qu, qv, 0, 2, 3, night);
             }
     }
     gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
@@ -28261,6 +28295,10 @@ static void lights_prepare(void)
             if (ty == 0) { ii = 2.1f + 0.40f * sinf((float)ff_ * 0.37f + (float)i * 2.1f) + 0.22f * sinf((float)ff_ * 0.91f + (float)i); rr = 1.0f; gg = 0.55f; bb = 0.2f; RR = 17.0f; }
             else { ii = 1.6f; rr = 1.0f; gg = 0.78f; bb = 0.42f; RR = 15.0f; }
             fl_push(dw_inst[i][1], yy, dw_inst[i][2], ii, rr, gg, bb, RR, d2);
+        }
+        if (cur_layer == 0) {                                        // chimenea de la cabana: luz calida y parpadeante, como una fogata (igual que los postes)
+            float ex = 52.9f - px, ez = 262.0f - pz, d2 = ex * ex + ez * ez;
+            if (d2 < 50.0f * 50.0f) fl_push(52.9f, 0.8f, 262.0f, 1.9f + 0.35f * sinf((float)ff_ * 0.41f) + 0.2f * sinf((float)ff_ * 1.03f), 1.0f, 0.55f, 0.2f, 14.0f, d2);
         }
         if (cur_layer == 0) for (int i = 0; i < NBC; i++) {          // faroles de las casas, la granja, etc.
             const Beacon *bc = &beacons[i];
@@ -95886,6 +95924,7 @@ static void draw_text(float x, float y, const char *str, int sc, u64 col)
 static float text_w(const char *str, int sc) { str = tr(str); return (float)strlen(str) * 6.0f * sc - sc; }
 // ---------------- Interfaz moderna de los menus ----------------
 static int ui_modern;                                     // 1 mientras se dibujan los menus
+static int menu_scene_fr = -1;                                                        // cuadro en que se dibujo el fondo de escenas del menu (sin brasas ni polvo encima)
 static int ui_z = 16777200;                                                           // profundidad de los rectangulos de interfaz (el fondo usa una menor para quedar DETRAS de las opciones)
 static void ui_rect(float x0, float y0, float x1, float y1, int r, int g, int b, int a)
 {
@@ -95983,7 +96022,7 @@ static void ui_overlay_(float with_panel)                                       
         float x = (float)((h >> 4) % (unsigned int)W) + 9.0f * sinf((float)frame_no * 0.02f + (float)i);
         ui_rect(x, y, x + 2.0f, y + 2.0f, 175, 170, 160, 30 + (int)((h >> 12) & 31u));
     }
-    for (int i = 0; i < 40; i++) {                                                       // brasas rojas que suben (las de antes, ahora mas grandes y con brillo)
+    if (menu_scene_fr != frame_no) for (int i = 0; i < 40; i++) {                                                       // brasas rojas que suben (las de antes, ahora mas grandes y con brillo)
         unsigned int h = (unsigned int)(i + 1) * 2654435761u;
         float sp = 0.45f + (float)((h >> 8) & 255u) / 255.0f * 1.0f;
         float y = H - fmodf((float)frame_no * sp + (float)((h >> 16) & 1023u), H + 20.0f) + 10.0f;
@@ -98316,6 +98355,7 @@ static void menu_bg_main(void)
 {
     static unsigned int mt;
     mt++;
+    menu_scene_fr = frame_no;
     const int si = (int)((mt / MENU_SHOT_FR) % (unsigned)MENU_NSHOT);
     const MenuShot *S = &menu_shots[si];
     float u = (float)(mt % MENU_SHOT_FR) / (float)MENU_SHOT_FR, us = u * u * (3.0f - 2.0f * u);
@@ -98325,7 +98365,7 @@ static void menu_bg_main(void)
     cxp += 0.05f * sinf(tt * 0.7f); cyp += 0.03f * sinf(tt * 0.9f + 1.0f);                          // respiracion de la camara
     const int sv_state = state, sv_day = spec_day, sv_flash = flash_on, sv_climb = climbing, sv_f3 = fog3_lv, sv_f1 = fog_lv, sv_see = see_down, sv_gfx = gfx, sv_rd = rd_lv;
     gfx = 2; rd_lv = 8;                                                                             // graficos y render al maximo en el menu: nada aparece de la nada
-    state = 0; spec_day = 1; flash_on = 0; climbing = 0; fog3_lv = 0; fog_lv = 0; see_down = 0;
+    state = 0; spec_day = 1; flash_on = 0; climbing = 0; fog3_lv = 1; fog_lv = 0; see_down = 0;      // NIEBLA 3 ligera tambien en las tomas del menu
     cur_layer = S->layer; light_flick = 1.0f; amb_r = 30.0f;
     const float yb = S->layer ? SEWER_Y : 0.0f;
     px = cxp; pz = czp; cam_y = yb + cyp; foot_y = yb;
@@ -98338,8 +98378,8 @@ static void menu_bg_main(void)
     lights_prepare();
     draw_lim = 120.0f;                                                                              // de dia con niebla: se ve lejos pero se funde con el gris
     fog2_on = (S->layer == 0);
-    if (fog2_on) { fog2_s = 5.0f; fog2_inv = 1.0f / 36.0f; fog2_r = 26.0f; fog2_g = 34.0f; fog2_b = 28.0f; }       // la niebla es casi negra: lo lejano se pierde en la oscuridad, lo cercano se entiende
-    if (fog2_on) gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(26, 34, 28, 0x80, 0)); else gsKit_clear(gsGlobal, BLACK);
+    if (fog2_on) { fog2_s = 8.0f; fog2_inv = 1.0f / 46.0f; fog2_r = 44.0f; fog2_g = 54.0f; fog2_b = 46.0f; }       // la niebla es casi negra: lo lejano se pierde en la oscuridad, lo cercano se entiende
+    if (fog2_on) gsKit_clear(gsGlobal, GS_SETREG_RGBAQ(44, 54, 46, 0x80, 0)); else gsKit_clear(gsGlobal, BLACK);
     if (cur_layer == 0) draw_trees();
     draw_layer(cur_layer);
     draw_props(tt); draw_market_goods(); draw_garita(tt); draw_cave_mtn(); draw_pumps();
@@ -98349,11 +98389,11 @@ static void menu_bg_main(void)
     if (mlayer == cur_layer && S->mz > 0.0f) draw_monster(tt);
     gsKit_set_primalpha(gsGlobal, BLEND_STD, 0);
     gsGlobal->PrimAlphaEnable = GS_SETTING_ON;
-    draw_sewer_water(tt); draw_sewer_holes(); draw_drips(tt);
-    draw_neon_flush(); draw_glows(tt);
+    draw_sewer_water(tt); draw_sewer_holes(); draw_drips(tt); draw_fog3(tt);
+    draw_neon_flush();
     // tinte verde oliva oscuro + vineta + fundido a negro entre tomas
-    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777050, GS_SETREG_RGBAQ(10, 18, 8, ba(96), 0));
-    {   const float bw = W * 0.30f, bh = H * 0.34f; const int ea = ba(104);
+    gsKit_prim_sprite(gsGlobal, 0.0f, 0.0f, W, H, 16777050, GS_SETREG_RGBAQ(12, 22, 10, ba(52), 0));
+    {   const float bw = W * 0.30f, bh = H * 0.34f; const int ea = ba(84);
         u64 dk = GS_SETREG_RGBAQ(0, 0, 0, ea, 0), cl = GS_SETREG_RGBAQ(0, 0, 0, 0, 0);
         gsKit_prim_triangle_gouraud_3d(gsGlobal, 0.0f, 0.0f, 16777060, bw, 0.0f, 16777060, 0.0f, H, 16777060, dk, cl, dk);
         gsKit_prim_triangle_gouraud_3d(gsGlobal, bw, 0.0f, 16777060, bw, H, 16777060, 0.0f, H, 16777060, cl, cl, dk);
@@ -101588,7 +101628,7 @@ static void menu_frame(u32 newp, float lv, int frame)
         {   // brasas rojas del menu principal: pasada propia, al final, con su propio reloj
             static unsigned int emb_t = 0; emb_t++;
             int zs_ = ui_z; ui_z = 16777200;
-            for (int i = 0; i < 45; i++) {
+            for (int i = 0; i < 0; i++) {                     // sin brasas: las escenas del menu se ven limpias
                 unsigned int h = (unsigned int)(i + 1) * 2654435761u;
                 float sp = 0.6f + (float)((h >> 8) & 255u) / 255.0f * 1.2f;
                 float y = H - fmodf((float)emb_t * sp + (float)((h >> 16) & 1023u), H + 30.0f) + 15.0f;
