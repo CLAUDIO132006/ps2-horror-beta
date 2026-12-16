@@ -7183,11 +7183,12 @@ static int quad_lit(const float p[4][3])
 
 // ---------------- TEXTURAS DEL SUELO (VISUALES > TEXTURAS): pasto, tierra y concreto de la alcantarilla, estilo Half-Life de PS2 (64x64, sucias, apagadas) ----------------
 // Cada celda de 4 m usa la textura completa (tileable, sin repeticion de UV: no depende del modo REPEAT). El color por vertice (luz de fogata, niebla) multiplica la textura.
+#define TEX_PS1 4                                           // ESTILO 4: texturas del estilo 1 SIN subdividir: el GS interpola UV de forma afin (sin correccion de perspectiva) y se deforman como en PS1
 static int tex_style;                                       // 0 NO, 1 ESTILO 1 (sucio), 2 ESTILO 2 (humedo y frio), 3 ESTILO 3 (pixel claro)
-static int gt_kind, gt_n;                                   // 0: dibujo normal; 1 pasto, 2 tierra, 3 alcantarilla (lo pone draw_layer)
+static int gt_kind, gt_n;                                   // suelo con UV de mundo: 0 normal; 1 pasto, 2 tierra, 3 alcantarilla (lo pone draw_layer). El resto de superficies se clasifican por color: 4 ladrillo, 5 madera, 6 hojas
 static float gt_x0, gt_z0;                                  // esquina de la celda (origen de UV)
-static GSTEXTURE gt_tex[3]; static int gt_ok, gt_loaded = -1;
-static unsigned int gt_img[3][64 * 64] __attribute__((aligned(64)));
+static GSTEXTURE gt_tex[6]; static int gt_ok, gt_loaded = -1, gt_cur;
+static unsigned int gt_img[6][64 * 64] __attribute__((aligned(64)));
 static float gt_h(int x, int y, int s) { unsigned int h = (unsigned int)x * 374761393u + (unsigned int)y * 668265263u + (unsigned int)s * 2147483647u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return (float)(h & 1023u) * (1.0f / 1023.0f); }
 static float gt_vn(float x, float y, int p, int q, int s)  // ruido de valores tileable (p x q celdas)
 {
@@ -7217,6 +7218,18 @@ static void gt_gen(int kind, int style)
                 b = 0.68f + 0.45f * (fb - 0.5f) + 0.30f * grit; tr = 1.0f; tg = 0.88f; tb = 0.70f;
                 if (pb > 0.78f) { b += 0.18f; tr = tg = tb = 0.92f; }
                 if (fabsf(f2 - 0.5f) < 0.02f) b -= 0.25f;
+            } else if (kind == 4) {                                                   // ladrillo: hiladas de 16 px, ladrillos de 32 px desfasados, argamasa oscura
+                int row = y >> 4, bxn = (x + ((row & 1) ? 16 : 0)) >> 5;
+                float bh = gt_h(bxn & 1, row, s + 11);
+                b = 0.72f + 0.30f * (bh - 0.5f) + 0.25f * (fb - 0.5f) + 0.20f * grit; tr = 1.0f; tg = 0.90f; tb = 0.85f;
+                if ((y & 15) == 0 || ((x + ((row & 1) ? 16 : 0)) & 31) == 0) { b -= 0.38f; tr = tg = tb = 0.95f; }
+            } else if (kind == 5) {                                                   // madera: tablas horizontales con veta
+                float gr = gt_vn(u * 2, v * 32, 2, 32, s + 12); int pl = y >> 4;
+                b = 0.72f + 0.34f * (gr - 0.5f) + 0.16f * (gt_h(pl, 0, s + 13) - 0.5f) + 0.16f * grit; tr = 1.0f; tg = 0.90f; tb = 0.76f;
+                if ((y & 15) == 0) b -= 0.32f;
+            } else if (kind == 6) {                                                   // hojas / agujas: ruido fino oscuro
+                float nd = gt_vn(u * 16, v * 16, 16, 16, s + 14);
+                b = 0.62f + 0.50f * (nd - 0.5f) + 0.30f * (fb - 0.5f) + 0.40f * grit; tr = 0.85f; tg = 1.0f; tb = 0.85f;
             } else {                                                                  // alcantarilla: concreto con juntas, musgo, oxido y goteras
                 float dr = gt_vn(u * 3, v * 6, 3, 6, s + 7), mo = gt_vn(u * 4, v * 4, 4, 4, s + 8);
                 b = 0.66f + 0.35f * (fb - 0.5f) + 0.30f * grit - 0.15f * dr; tr = 0.85f; tg = 0.95f; tb = 0.88f;
@@ -7235,7 +7248,7 @@ static int gt_prepare(void)
 {
     if (gt_ok < 0) return 0;
     if (gt_ok == 0) {
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < 6; k++) {
             gt_tex[k].Width = 64; gt_tex[k].Height = 64; gt_tex[k].PSM = GS_PSM_CT32; gt_tex[k].Clut = 0; gt_tex[k].ClutPSM = 0;
             gt_tex[k].Filter = GS_FILTER_LINEAR; gt_tex[k].Delayed = 0; gt_tex[k].Mem = (u32 *)gt_img[k];
             gt_tex[k].Vram = gsKit_vram_alloc(gsGlobal, gsKit_texture_size(64, 64, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
@@ -7244,7 +7257,7 @@ static int gt_prepare(void)
         gt_ok = 1;
     }
     if (gt_loaded != tex_style) {                           // cambio de estilo: se regeneran y se vuelven a subir
-        for (int k = 1; k <= 3; k++) { gt_gen(k, tex_style); gsKit_texture_upload(gsGlobal, &gt_tex[k - 1]); }
+        for (int k = 1; k <= 6; k++) { gt_gen(k, tex_style == TEX_PS1 ? 1 : tex_style); gsKit_texture_upload(gsGlobal, &gt_tex[k - 1]); }
         gt_loaded = tex_style;
     }
     return 1;
@@ -7291,30 +7304,70 @@ static void gt_tri(const GV *a, const GV *b, const GV *c)
     for (int i = 1; i + 1 < n; i++) {
         float ar = (X[i] - X[0]) * (Y[i + 1] - Y[0]) - (X[i + 1] - X[0]) * (Y[i] - Y[0]);
         if (ar < 0.6f && ar > -0.6f) continue;
-        gsKit_prim_triangle_goraud_texture_3d(gsGlobal, &gt_tex[gt_kind - 1], X[0], Y[0], Z[0], U[0], Vv[0], X[i], Y[i], Z[i], U[i], Vv[i], X[i + 1], Y[i + 1], Z[i + 1], U[i + 1], Vv[i + 1], col[0], col[i], col[i + 1]);
+        gsKit_prim_triangle_goraud_texture_3d(gsGlobal, &gt_tex[gt_cur - 1], X[0], Y[0], Z[0], U[0], Vv[0], X[i], Y[i], Z[i], U[i], Vv[i], X[i + 1], Y[i + 1], Z[i + 1], U[i + 1], Vv[i + 1], col[0], col[i], col[i + 1]);
     }
 }
-static int gt_active(void) { return gt_kind && tex_style > 0 && !water_mode && !pool_mode && !vm_mode && gt_prepare(); }
-static void gt_quad(const float p[4][3], const float *col, float emit)
+static int gt_prep_ok(void) { return tex_style > 0 && !water_mode && !pool_mode && !vm_mode && state != 1 && gt_prepare(); }
+static void gt_tri_cam(const V *a, const V *b, const V *c, const float uv[3][2], int kind)      // triangulo suelto (hojas de pinos): sin cuadricula, UV por cara
 {
-    int n = gt_n < 1 ? 1 : (gt_n > 6 ? 6 : gt_n);
-    GV g[7][7];
-    for (int j = 0; j <= n; j++)
-        for (int i = 0; i <= n; i++) {
-            float u = (float)i / n, v = (float)j / n;
+    const V *t[3] = { a, b, c }; GV g[3];
+    for (int i = 0; i < 3; i++) { g[i].x = t[i]->x; g[i].y = t[i]->y; g[i].z = t[i]->z; g[i].r = t[i]->r; g[i].g = t[i]->g; g[i].b = t[i]->b; g[i].u = uv[i][0]; g[i].v = uv[i][1]; }
+    gt_cur = kind; gt_tri(&g[0], &g[1], &g[2]);
+}
+// Que material lleva esta superficie? (0 = ninguno: se dibuja plana como siempre). Suelos con UV de mundo: gt_kind; el resto se clasifica por su color.
+static int gt_pick(const float p[4][3], const float *col, float emit)
+{
+    if (tex_style <= 0 || emit > 0.0f || water_mode || pool_mode || vm_mode || state == 1) return 0;
+    if (col[0] <= 1.5f && col[1] <= 1.5f && col[2] <= 1.5f) return 0;
+    float cx = (p[0][0] + p[2][0]) * 0.5f - px, cz = (p[0][2] + p[2][2]) * 0.5f - pz;
+    if (cx * cx + cz * cz > 26.0f * 26.0f) return 0;                       // lejos: color plano (se funde con la niebla)
+    int k = gt_kind;
+    if (!k) {
+        float e1x = p[1][0] - p[0][0], e1y = p[1][1] - p[0][1], e1z = p[1][2] - p[0][2], e2x = p[3][0] - p[0][0], e2y = p[3][1] - p[0][1], e2z = p[3][2] - p[0][2];
+        if (e1x * e1x + e1y * e1y + e1z * e1z < 0.36f || e2x * e2x + e2y * e2y + e2z * e2z < 0.36f) return 0;      // objetos chicos: color plano
+        float r = col[0], g = col[1], b = col[2], mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b));
+        if (r + g + b < 66.0f) return 0;
+        int horiz = fabsf(e1y) < 0.01f && fabsf(e2y) < 0.01f;
+        if (g > r * 1.12f && g > b * 1.10f) k = horiz ? 1 : 6;
+        else if (r > g * 1.7f && r > b * 1.7f) k = 4;
+        else if (r > g * 1.08f && g >= b * 0.98f && r - b > 14.0f) k = (horiz && p[0][1] < 0.3f) ? 2 : 5;
+        else if (mx - mn < 0.18f * mx + 8.0f) k = 3;
+        else return 0;
+    }
+    return gt_prep_ok() ? k : 0;
+}
+static void gt_quad(const float p[4][3], const float *col, float emit, int k, int nlight)
+{
+    int nu, nv;
+    if (tex_style == TEX_PS1) { nu = nv = (nlight > 1 ? nlight : 1); if (gt_kind && nlight <= 1) nu = nv = 1; }      // PS1: una sola pieza por cara (solo se subdivide donde hay un cono de luz, para no tocar la iluminacion)
+    else if (gt_kind) nu = nv = gt_n < 1 ? 1 : (gt_n > 6 ? 6 : gt_n);
+    else {                                                                    // piezas de ~3 m: cada una lleva la textura completa (tileable) y la luz por vertice sigue siendo fina
+        float e1x = p[1][0] - p[0][0], e1y = p[1][1] - p[0][1], e1z = p[1][2] - p[0][2], e2x = p[3][0] - p[0][0], e2y = p[3][1] - p[0][1], e2z = p[3][2] - p[0][2];
+        nu = (int)ceilf(sqrtf(e1x * e1x + e1y * e1y + e1z * e1z) * (1.0f / 3.2f)); nv = (int)ceilf(sqrtf(e2x * e2x + e2y * e2y + e2z * e2z) * (1.0f / 3.2f));
+        if (nu < nlight) nu = nlight;
+        if (nv < nlight) nv = nlight;
+        if (nu < 1) nu = 1; if (nu > 8) nu = 8; if (nv < 1) nv = 1; if (nv > 8) nv = 8;
+    }
+    gt_cur = k;
+    GV g[9][9];
+    for (int j = 0; j <= nv; j++)
+        for (int i = 0; i <= nu; i++) {
+            float u = (float)i / nu, v = (float)j / nv;
             float ax = p[0][0] + (p[1][0] - p[0][0]) * u, ay = p[0][1] + (p[1][1] - p[0][1]) * u, az = p[0][2] + (p[1][2] - p[0][2]) * u;
             float bx = p[3][0] + (p[2][0] - p[3][0]) * u, by = p[3][1] + (p[2][1] - p[3][1]) * u, bz = p[3][2] + (p[2][2] - p[3][2]) * u;
             float wx = ax + (bx - ax) * v, wy = ay + (by - ay) * v, wz = az + (bz - az) * v;
             V m = mk(wx, wy, wz, col, emit);
-            GV *o = &g[j][i]; o->x = m.x; o->y = m.y; o->z = m.z; o->r = m.r; o->g = m.g; o->b = m.b; o->u = (wx - gt_x0) * 16.0f; o->v = (wz - gt_z0) * 16.0f;
+            GV *o = &g[j][i]; o->x = m.x; o->y = m.y; o->z = m.z; o->r = m.r; o->g = m.g; o->b = m.b;
+            if (gt_kind) { o->u = (wx - gt_x0) * 16.0f; o->v = (wz - gt_z0) * 16.0f; }
+            else { o->u = u * 63.9f; o->v = v * 63.9f; }
         }
-    for (int j = 0; j < n; j++)
-        for (int i = 0; i < n; i++) { gt_tri(&g[j][i], &g[j][i + 1], &g[j + 1][i + 1]); gt_tri(&g[j][i], &g[j + 1][i + 1], &g[j + 1][i]); }
+    for (int j = 0; j < nv; j++)
+        for (int i = 0; i < nu; i++) { gt_tri(&g[j][i], &g[j][i + 1], &g[j + 1][i + 1]); gt_tri(&g[j][i], &g[j + 1][i + 1], &g[j + 1][i]); }
 }
 
 static void quad_sub(const float p[4][3], const float *col, int n, float emit)
 {
-    if (gt_active()) { gt_quad(p, col, emit); return; }
+    { int gk = gt_pick(p, col, emit); if (gk) { int nl = 1; if (state == 0 && n > 1) nl = quad_lit(p) ? (n > gfx_nl[gfx] ? n : gfx_nl[gfx]) : 1; gt_quad(p, col, emit, gk, nl); return; } }
     if (state == 0 && n > 1) n = quad_lit(p) ? (n > gfx_nl[gfx] ? n : gfx_nl[gfx]) : 1;   // detalle solo donde hay luz
     if (n > 6) n = 6;
     if (n <= 1) {                                              // OPTIMIZACION: un cuadrado sin subdividir (el caso comun): 4 vertices y 2 triangulos, sin rejilla
@@ -7550,6 +7603,7 @@ static void pyr_rot(float cx, float cz, float hw, float y0, float y1, const floa
         float PX[4] = { cx - hw, cx + hw, cx + hw, cx - hw }, PZ[4] = { cz - hw, cz - hw, cz + hw, cz + hw };
         float ddx = cx - px, ddz = cz - pz, dmin = sqrtf(ddx * ddx + ddz * ddz) - hw * 1.42f;
         if (dmin > 4.0f && y0 >= -0.5f && occ_hidden(PX, PZ, 4, dmin, y1)) return;
+        const int tx_ = ddx * ddx + ddz * ddz < 26.0f * 26.0f && gt_prep_ok();                 // hojas con textura de cerca
         const float ym = (y0 + y1) * 0.5f;
         for (int i = 0; i < 4; i++) {
             int j = (i + 1) & 3;
@@ -7562,7 +7616,8 @@ static void pyr_rot(float cx, float cz, float hw, float y0, float y1, const floa
             if (nx * wx + ny * wy + nz * wz <= 0.0f) continue;
             V ap = mk(cx, y1, cz, col, 0);
             V p0 = mk(PX[i], y0, PZ[i], col, 0), p1 = mk(PX[j], y0, PZ[j], col, 0);
-            tri_cam(p0, p1, ap);
+            if (tx_) { static const float uvl[3][2] = { { 1.0f, 62.0f }, { 62.0f, 62.0f }, { 32.0f, 1.0f } }; gt_tri_cam(&p0, &p1, &ap, uvl, 6); }
+            else tri_cam(p0, p1, ap);
         }
         return;
     }
@@ -101611,7 +101666,7 @@ static void menu_frame(u32 newp, float lv, int frame)
         int d = rt ? 1 : (lt ? -1 : (ok ? 1 : 0));
         if (back || (ok && *sel == 4)) screen = SC_OPT;
         else if (d != 0) {
-            if (*sel == 3) tex_style = (tex_style + d + 4) % 4;
+            if (*sel == 3) tex_style = (tex_style + d + 5) % 5;
             else if (*sel == 2) fog3_lv = (fog3_lv + d + 3) % 3;
             else if (*sel == 0) fog_lv = (fog_lv + d + 3) % 3;
             else if (*sel == 1) fog2_lv = (fog2_lv + d + 3) % 3;
@@ -101900,7 +101955,7 @@ static void menu_frame(u32 newp, float lv, int frame)
     } else if (screen == SC_VIS) {
         draw_text_c(40.0f, "VISUALES", 5, sel_c);
         static const char *fgn2[3] = { "NO", "PRUEBA", "COMPLETA" }, *f2n[3] = { "NO", "LIGERA", "DENSA" };
-        static const char *txn[4] = { "NO", "ESTILO 1", "ESTILO 2", "ESTILO 3" };
+        static const char *txn[5] = { "NO", "ESTILO 1", "ESTILO 2", "ESTILO 3", "PS1" };
         for (int i = 0; i < 5; i++) {
             char val[12]; val[0] = '\0'; const char *name = "VOLVER";
             if (i == 3) { name = "TEXTURAS"; snprintf(val, sizeof(val), "%s", txn[tex_style]); }
@@ -101911,7 +101966,7 @@ static void menu_frame(u32 newp, float lv, int frame)
             else snprintf(line, sizeof(line), i == vis_sel ? "> %s <" : "%s", name);
             draw_text_c(100.0f + i * 32.0f, line, 3, i == vis_sel ? sel_c : norm_c);
         }
-        if (vis_sel == 3) { draw_text_c(280.0f, "TEXTURAS DEL PASTO, TIERRA Y ALCANTARILLA", 2, hint_c); draw_text_c(300.0f, tex_style == 1 ? "ESTILO 1: SUCIO Y APAGADO (HALF-LIFE PS2)" : (tex_style == 2 ? "ESTILO 2: HUMEDO, FRIO Y CONTRASTADO" : (tex_style == 3 ? "ESTILO 3: PIXEL GRUESO Y COLORIDO" : "SIN TEXTURAS: COLORES PLANOS")), 2, hint_c); }
+        if (vis_sel == 3) { draw_text_c(280.0f, "SUELO, PAREDES, CASAS, ARBOLES Y MAS", 2, hint_c); draw_text_c(300.0f, tex_style == 1 ? "ESTILO 1: SUCIO Y APAGADO (HALF-LIFE PS2)" : (tex_style == 2 ? "ESTILO 2: HUMEDO, FRIO Y CONTRASTADO" : (tex_style == 3 ? "ESTILO 3: PIXEL GRUESO Y COLORIDO" : tex_style == 4 ? "PS1: TEXTURAS QUE SE DEFORMAN AL MOVERTE (AFIN)" : "SIN TEXTURAS: COLORES PLANOS")), 2, hint_c); }
         else if (vis_sel == 0) { draw_text_c(280.0f, "NIEBLA RASANTE QUE SE ABRE CUANDO PASAS", 2, hint_c); }
         else if (vis_sel == 2) { draw_text_c(280.0f, "LAS DOS NIEBLAS EN UNA: BRUMA CON TEXTURAS 2D", 2, hint_c); draw_text_c(300.0f, "Y LO LEJANO SE PIERDE ENTRE LA NIEBLA", 2, hint_c); }
         else if (vis_sel == 1) { draw_text_c(280.0f, "NIEBLA GRIS BLANQUECINA ESTILO SILENT HILL 2:", 2, hint_c); draw_text_c(300.0f, "LO LEJANO SE PIERDE ENTRE LA NIEBLA", 2, hint_c); }
